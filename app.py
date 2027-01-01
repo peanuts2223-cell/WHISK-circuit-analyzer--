@@ -385,7 +385,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（外側吹き出し配置 ＋ YouTube風レンジスライダー追従）
+# 3. グラフ描画コンポーネント（スパイクライン垂直スライダー線 ＋ 外側吹き出し）
 # ==============================================================================
 def plot_track_map_with_corners(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
@@ -584,8 +584,8 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         curr_v = y_data[current_idx] if current_idx < len(y_data) else y_data[-1]
         fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=7, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
 
-        # 全サブプロット共通の同期垂直線（固定位置線）
-        fig.add_vline(x=curr_d, line_width=1.4, line_color="rgba(255,255,255,0.85)", row=idx, col=1)
+        # 各サブプロットに基準位置の細い破線を残す（確認位置との照合用）
+        fig.add_vline(x=curr_d, line_width=1.0, line_dash="dash", line_color="rgba(255,255,255,0.45)", row=idx, col=1)
 
         fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
 
@@ -613,6 +613,16 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         ),
     )
 
+    # 全サブプロットを貫いてマウス/指にリアルタイム追従する垂直スライダー線（スパイクライン）
+    fig.update_xaxes(
+        showspikes=True,
+        spikemode="across+toaxis",
+        spikesnap="cursor",
+        spikedash="solid",
+        spikecolor="rgba(255, 255, 255, 0.9)",
+        spikethickness=1.5,
+    )
+
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#111318",
@@ -620,6 +630,8 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         height=135 * len(channels) + 70,
         margin=dict(l=45, r=15, t=25, b=40),
         hovermode="x unified",
+        spikedistance=-1,
+        hoverdistance=-1,
         dragmode="pan",
     )
     return fig
@@ -705,82 +717,70 @@ def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
 def compute_theoretical_best(
     _df, corner_defs, ref_sess, lap_ref_num
 ):
-  """全ラップの区間最速タイムを純粋に足し合わせた理論最速ラップを算出する"""
-  if not corner_defs or _df is None or _df.empty:
-    return None
+    """全ラップの区間最速タイムを純粋に足し合わせた理論最速ラップを算出する"""
+    if not corner_defs or _df is None or _df.empty:
+        return None
 
-  sectors = []
-  groups = list(_df.groupby(['session_name', 'lap_number'], sort=True))
-  ref_sector_times = {}
-  ref_lap_total_sec = np.nan
+    sectors = []
+    groups = list(_df.groupby(['session_name', 'lap_number'], sort=True))
+    ref_sector_times = {}
+    ref_lap_total_sec = np.nan
 
-  for (sess, lap), d in groups:
-    if sess == ref_sess and int(lap) == int(lap_ref_num):
-      if (
-          'elapsed_time' in d.columns
-          and d['elapsed_time'].notna().sum() > 2
-      ):
-        ref_lap_total_sec = float(
-            d['elapsed_time'].max() - d['elapsed_time'].min()
-        )
-      break
-
-  total_theo_best_sec = 0.0
-
-  for name, d_s, d_e in corner_defs:
-    best_t = np.inf
-    best_label = '-'
-    best_min_spd = np.nan
     for (sess, lap), d in groups:
-      if len(d) < 10 or 'elapsed_time' not in d.columns:
-        continue
-      d_sorted = d.sort_values('distance_traveled')
-      d_norm = (
-          d_sorted['distance_traveled'].values
-          - d_sorted['distance_traveled'].iloc[0]
-      )
-      mask = (d_norm >= d_s) & (d_norm <= d_e)
-      if np.sum(mask) < 3:
-        continue
-      t_vals = d_sorted['elapsed_time'].values[mask]
-      sec_t = float(t_vals[-1] - t_vals[0])
-      if sec_t <= 0 or not np.isfinite(sec_t):
-        continue
-      min_spd = float(np.min(d_sorted['speed_kmh'].values[mask]))
+        if sess == ref_sess and int(lap) == int(lap_ref_num):
+            if 'elapsed_time' in d.columns and d['elapsed_time'].notna().sum() > 2:
+                ref_lap_total_sec = float(d['elapsed_time'].max() - d['elapsed_time'].min())
+            break
 
-      if sess == ref_sess and int(lap) == int(lap_ref_num):
-        ref_sector_times[name] = (sec_t, min_spd)
-      if sec_t < best_t:
-        best_t = sec_t
-        best_label = f'{sess} L{int(lap)}'
-        best_min_spd = min_spd
+    total_theo_best_sec = 0.0
 
-    if np.isfinite(best_t):
-      total_theo_best_sec += best_t
-      ref_t, ref_spd = ref_sector_times.get(name, (np.nan, np.nan))
-      diff_t = ref_t - best_t if pd.notna(ref_t) else np.nan
-      sectors.append({
-          '区間': name,
-          '最速ラップ': best_label,
-          '理論ベスト(秒)': round(best_t, 3),
-          '表示中(秒)': round(ref_t, 3) if pd.notna(ref_t) else '-',
-          '伸びしろ(秒)': round(diff_t, 3) if pd.notna(diff_t) else '-',
-          '最速ボトム(km/h)': round(best_min_spd, 1),
-          '表示中ボトム(km/h)': round(ref_spd, 1) if pd.notna(ref_spd) else '-',
-      })
+    for name, d_s, d_e in corner_defs:
+        best_t = np.inf
+        best_label = '-'
+        best_min_spd = np.nan
+        for (sess, lap), d in groups:
+            if len(d) < 10 or 'elapsed_time' not in d.columns:
+                continue
+            d_sorted = d.sort_values('distance_traveled')
+            d_norm = d_sorted['distance_traveled'].values - d_sorted['distance_traveled'].iloc[0]
+            mask = (d_norm >= d_s) & (d_norm <= d_e)
+            if np.sum(mask) < 3:
+                continue
+            t_vals = d_sorted['elapsed_time'].values[mask]
+            sec_t = float(t_vals[-1] - t_vals[0])
+            if sec_t <= 0 or not np.isfinite(sec_t):
+                continue
+            min_spd = float(np.min(d_sorted['speed_kmh'].values[mask]))
 
-  total_gain = (
-      (ref_lap_total_sec - total_theo_best_sec)
-      if pd.notna(ref_lap_total_sec)
-      else np.nan
-  )
+            if sess == ref_sess and int(lap) == int(lap_ref_num):
+                ref_sector_times[name] = (sec_t, min_spd)
+            if sec_t < best_t:
+                best_t = sec_t
+                best_label = f'{sess} L{int(lap)}'
+                best_min_spd = min_spd
 
-  return {
-      'sectors': sectors,
-      'total_gain_sec': round(total_gain, 3) if pd.notna(total_gain) else 0.0,
-      'ref_lap_sec': ref_lap_total_sec,
-      'theo_best_sec': total_theo_best_sec,
-  }
+        if np.isfinite(best_t):
+            total_theo_best_sec += best_t
+            ref_t, ref_spd = ref_sector_times.get(name, (np.nan, np.nan))
+            diff_t = ref_t - best_t if pd.notna(ref_t) else np.nan
+            sectors.append({
+                '区間': name,
+                '最速ラップ': best_label,
+                '理論ベスト(秒)': round(best_t, 3),
+                '表示中(秒)': round(ref_t, 3) if pd.notna(ref_t) else '-',
+                '伸びしろ(秒)': round(diff_t, 3) if pd.notna(diff_t) else '-',
+                '最速ボトム(km/h)': round(best_min_spd, 1),
+                '表示中ボトム(km/h)': round(ref_spd, 1) if pd.notna(ref_spd) else '-',
+            })
+
+    total_gain = (ref_lap_total_sec - total_theo_best_sec) if pd.notna(ref_lap_total_sec) else np.nan
+
+    return {
+        'sectors': sectors,
+        'total_gain_sec': round(total_gain, 3) if pd.notna(total_gain) else 0.0,
+        'ref_lap_sec': ref_lap_total_sec,
+        'theo_best_sec': total_theo_best_sec,
+    }
 
 def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, window_m=150, corner_defs=None):
     if len(grid_dist) < 5:
@@ -933,7 +933,7 @@ def generate_corner_advice(corner_data, track_name, car_info):
     return response.text
 
 # ==============================================================================
-# 5. メインUI（垂直線連動 ＋ 理論ベスト ＋ S字3分割 ＋ 外側吹き出し ＋ タップシーク）
+# 5. メインUI（スパイクライン垂直線連動 ＋ 理論ベスト ＋ S字3分割 ＋ 外側吹き出し）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref

@@ -259,8 +259,9 @@ def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], str]:
     best_id = summary.loc[valid_secs.idxmin(), "lap_id"] if not valid_secs.empty else valid_ids[0]
     return summary, valid_ids, best_id
 
+@st.cache_data(show_spinner=False)
 def generate_demo_df() -> pd.DataFrame:
-    n = 800
+    n = 600
     theta = np.linspace(0, 2 * np.pi, n)
     dist = np.linspace(0, 5800, n)
 
@@ -310,7 +311,7 @@ def generate_demo_df() -> pd.DataFrame:
     return pd.concat(laps_data, ignore_index=True)
 
 # ==============================================================================
-# 2. 座標変換・共通距離グリッド補間
+# 2. 座標変換・共通距離グリッド補間（高速化のため max_pts を最適化）
 # ==============================================================================
 def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
     lat = np.asarray(lat, dtype=float)
@@ -329,7 +330,7 @@ def classify_accel_state(speed_kmh):
 
 @st.cache_data(show_spinner=False)
 def prepare_comparison_data(
-    _df, ref_sess, lap_ref_num, tgt_sess, lap_tgt_num, lat0, lon0, max_pts=600, tgt_dist_offset=0.0
+    _df, ref_sess, lap_ref_num, tgt_sess, lap_tgt_num, lat0, lon0, max_pts=450, tgt_dist_offset=0.0
 ):
     df_ref = _df[(_df["session_name"] == ref_sess) & (_df["lap_number"] == lap_ref_num)].sort_values("distance_traveled").reset_index(drop=True)
     df_tgt = _df[(_df["session_name"] == tgt_sess) & (_df["lap_number"] == lap_tgt_num)].sort_values("distance_traveled").reset_index(drop=True)
@@ -385,26 +386,28 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋航空写真メインマップ＋多チャンネル）
+# 3. グラフ描画コンポーネント（細いライン＆航空写真ミニマップ＋高速化）
 # ==============================================================================
+@st.cache_data(show_spinner=False)
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
+    # 航空写真がしっかり見えるよう緑の線を細く調整（width=2）
     fig.add_trace(go.Scattermap(
         mode="lines",
         lon=lon_ref, lat=lat_ref,
-        line=dict(width=4, color="#38d39f"),
+        line=dict(width=2, color="rgba(56, 211, 159, 0.85)"),
         hoverinfo="skip", showlegend=False,
     ))
     fig.add_trace(go.Scattermap(
         mode="markers",
         lon=[lon_ref[0]], lat=[lat_ref[0]],
-        marker=dict(size=10, symbol="square", color="#f5c542"),
+        marker=dict(size=8, symbol="square", color="#f5c542"),
         hoverinfo="skip", showlegend=False,
     ))
     fig.add_trace(go.Scattermap(
         mode="markers",
         lon=[lon_ref[current_idx]], lat=[lat_ref[current_idx]],
-        marker=dict(size=14, color="#ff5c5c"),
+        marker=dict(size=12, color="#ff5c5c"),
         hoverinfo="skip", showlegend=False,
     ))
     fig.update_layout(
@@ -441,7 +444,7 @@ def plot_track_map_satellite(
             fig.add_trace(go.Scattermap(
                 mode="lines",
                 lon=lon_ref[w_mask], lat=lat_ref[w_mask],
-                line=dict(color="rgba(186, 104, 200, 0.8)", width=12),
+                line=dict(color="rgba(186, 104, 200, 0.7)", width=8),
                 hoverinfo="skip", showlegend=False,
             ))
             w_idxs = np.where(w_mask)[0]
@@ -458,21 +461,22 @@ def plot_track_map_satellite(
         fig.add_trace(go.Scattermap(
             mode="lines",
             lon=lon_tgt, lat=lat_tgt,
-            line=dict(color="rgba(255,213,79,0.5)", width=2),
+            line=dict(color="rgba(255,213,79,0.5)", width=1.5),
             hoverinfo="skip", showlegend=False,
         ))
 
+    # 走行ラインが航空写真を隠さないよう細め（width=2）＆わずかに透過
     fig.add_trace(go.Scattermap(
         mode="lines",
         lon=lon_ref, lat=lat_ref,
-        line=dict(color="#38d39f", width=4),
+        line=dict(color="rgba(56, 211, 159, 0.85)", width=2),
         hoverinfo="skip", showlegend=False,
     ))
 
     fig.add_trace(go.Scattermap(
         mode="markers+text",
         lon=[lon_ref[0]], lat=[lat_ref[0]],
-        marker=dict(symbol="square", size=12, color="#f5c542"),
+        marker=dict(symbol="square", size=10, color="#f5c542"),
         text=["<b>S/F</b>"], textposition="bottom right",
         textfont=dict(color="white", size=12),
         hoverinfo="skip", showlegend=False,
@@ -494,7 +498,7 @@ def plot_track_map_satellite(
             fig.add_trace(go.Scattermap(
                 mode="markers+text",
                 lon=[lon_ref[min_idx]], lat=[lat_ref[min_idx]],
-                marker=dict(size=8, color=badge_color),
+                marker=dict(size=7, color=badge_color),
                 text=[label], textposition="top center",
                 textfont=dict(color=badge_color, size=11),
                 hoverinfo="skip", showlegend=False,
@@ -503,14 +507,15 @@ def plot_track_map_satellite(
     fig.add_trace(go.Scattermap(
         mode="markers+text",
         lon=[lon_ref[current_idx]], lat=[lat_ref[current_idx]],
-        marker=dict(size=14, color="#ffffff"),
+        marker=dict(size=12, color="#ffffff"),
         text=[f"<b>{speed_ref[current_idx]:.0f} km/h</b>"],
-        textposition="top center", textfont=dict(color="#ffffff", size=14),
+        textposition="top center", textfont=dict(color="#ffffff", size=13),
         hoverinfo="skip", showlegend=False,
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    n_frames = 240
+    # フレーム数を削減して軽量化（240 -> 120）
+    n_frames = 120
     frame_indices = np.linspace(0, len(lon_ref) - 1, min(n_frames, len(lon_ref)), dtype=int).tolist()
     frames = [
         go.Frame(
@@ -553,7 +558,7 @@ def plot_track_map_satellite(
         paper_bgcolor="#111318",
         plot_bgcolor="#111318",
         margin=dict(l=0, r=0, t=10, b=55),
-        height=750,
+        height=720,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
             x=0.02, y=-0.01, bgcolor="#1f3b4d", bordercolor="#38d39f",
@@ -1089,7 +1094,7 @@ lap_tgt_num = int(tgt_lap_str)
     x_ref, y_ref, x_tgt, y_tgt, accel_state_ref
 ) = prepare_comparison_data(
     df, ref_sess, lap_ref_num, tgt_sess, lap_tgt_num,
-    track_info["lat0"], track_info["lon0"], max_pts=600,
+    track_info["lat0"], track_info["lon0"], max_pts=450,
     tgt_dist_offset=tgt_dist_offset,
 )
 
@@ -1243,7 +1248,7 @@ hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "la
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
-    # ミニマップをグラフの直上に隣接配置
+    # ミニマップをグラフの直上に隣接配置（航空写真＋細いライン）
     st.plotly_chart(
         plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx),
         use_container_width=True,

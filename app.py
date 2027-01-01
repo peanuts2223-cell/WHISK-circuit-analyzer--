@@ -102,7 +102,6 @@ def format_lap_time(sec: float) -> str:
 
 @st.cache_data(show_spinner="CSVを読み込んでいます...")
 def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
-    # 先頭40行だけを読んでヘッダー位置を特定（全体decodeによるメモリ膨張を回避）
     head_lines = []
     with io.BytesIO(file_bytes) as bio:
         for _ in range(40):
@@ -754,7 +753,7 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（1回読込修正 ＋ 双方向同期 ＋ 不要ラップ非表示 ＋ 通常速度1x再生）
+# 5. メインUI（エラー修正済み ＋ 1回読込 ＋ 双方向同期 ＋ 不要ラップ非表示 ＋ 1x再生）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
@@ -775,7 +774,6 @@ uploaded_files = st.sidebar.file_uploader(
     key="log_uploader",
 )
 
-# アップロードファイルが変更されたら古い選択状態を自動リセット
 current_upload_sig = tuple((uf.name, uf.size) for uf in uploaded_files) if uploaded_files else ()
 if st.session_state.get("last_upload_sig") != current_upload_sig:
     st.session_state.last_upload_sig = current_upload_sig
@@ -824,6 +822,7 @@ if "tgt_id" not in st.session_state or st.session_state.tgt_id not in visible_id
 if "lap_marks" not in st.session_state:
     st.session_state.lap_marks = {}
 
+# selectbox 描画前であれば key への代入は安全に同期される
 st.session_state.sidebar_ref = st.session_state.ref_id
 st.session_state.sidebar_tgt = st.session_state.tgt_id
 
@@ -890,7 +889,6 @@ with st.container(height=230):
             use_container_width=True,
         ):
             st.session_state.ref_id = lid
-            st.session_state.sidebar_ref = lid
             st.rerun()
 
         if b_col2.button(
@@ -900,7 +898,6 @@ with st.container(height=230):
             use_container_width=True,
         ):
             st.session_state.tgt_id = lid
-            st.session_state.sidebar_tgt = lid
             st.rerun()
 
         if b_col3.button("×", key=f"hide_{lid}", help="このラップを非表示", use_container_width=True):

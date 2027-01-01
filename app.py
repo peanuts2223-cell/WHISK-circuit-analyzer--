@@ -91,7 +91,7 @@ TARGET_COLS = [
 ]
 
 # ==============================================================================
-# 1. rc_loader & lap_summary: キャッシュ・列絞り込み・float32最適化
+# 1. rc_loader & lap_summary: キャッシュ・列絞り込み・省メモリ読み込み
 # ==============================================================================
 def format_lap_time(sec: float) -> str:
     if pd.isna(sec) or sec <= 0:
@@ -102,11 +102,17 @@ def format_lap_time(sec: float) -> str:
 
 @st.cache_data(show_spinner="CSVを読み込んでいます...")
 def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
-    text = file_bytes.decode("utf-8", errors="replace")
-    lines = text.splitlines(keepends=True)
+    # 先頭40行だけを読んでヘッダー位置を特定（全体decodeによるメモリ膨張を回避）
+    head_lines = []
+    with io.BytesIO(file_bytes) as bio:
+        for _ in range(40):
+            line = bio.readline()
+            if not line:
+                break
+            head_lines.append(line.decode("utf-8", errors="replace"))
 
     header_idx = None
-    for i, line in enumerate(lines[:40]):
+    for i, line in enumerate(head_lines):
         if line.startswith("timestamp,"):
             header_idx = i
             break
@@ -116,10 +122,23 @@ def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
         return col_name.replace("\\_", "_").strip() in target_set
 
     if header_idx is None:
-        df = pd.read_csv(io.StringIO(text), usecols=col_filter, low_memory=False)
+        df = pd.read_csv(
+            io.BytesIO(file_bytes),
+            usecols=col_filter,
+            encoding="utf-8",
+            encoding_errors="replace",
+            low_memory=False,
+        )
     else:
-        csv_body = "".join([lines[header_idx]] + lines[header_idx + 3 :])
-        df = pd.read_csv(io.StringIO(csv_body), usecols=col_filter, low_memory=False)
+        skip_rows = list(range(0, header_idx)) + [header_idx + 1, header_idx + 2]
+        df = pd.read_csv(
+            io.BytesIO(file_bytes),
+            skiprows=skip_rows,
+            usecols=col_filter,
+            encoding="utf-8",
+            encoding_errors="replace",
+            low_memory=False,
+        )
 
     df.columns = [c.replace("\\_", "_").strip() for c in df.columns]
 
@@ -148,7 +167,15 @@ def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
 
 def read_uploaded_log(uploaded_file) -> pd.DataFrame | None:
     name = uploaded_file.name.lower()
-    raw = uploaded_file.getvalue()
+    try:
+        uploaded_file.seek(0)
+        raw = uploaded_file.getvalue()
+    except Exception as e:
+        st.sidebar.error(f"ファイル読み込みエラー: {e}")
+        return None
+
+    if not raw:
+        return None
 
     if name.endswith(".rcz"):
         try:
@@ -727,7 +754,7 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（双方向同期 ＋ 不要ラップ非表示ボタン ＋ 通常速度1x再生 ＋ 軽量化）
+# 5. メインUI（1回読込修正 ＋ 双方向同期 ＋ 不要ラップ非表示 ＋ 通常速度1x再生）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
@@ -742,18 +769,30 @@ car_info = st.sidebar.text_input("車両情報", value=track_info["default_car"]
 use_demo = st.sidebar.checkbox("デモデータで動かす", value=True)
 
 uploaded_files = st.sidebar.file_uploader(
-    "複数セッション読込可 (.csv / .rcz)", type=["csv", "rcz"], accept_multiple_files=True
+    "複数セッション読込可 (.csv / .rcz)",
+    type=["csv", "rcz"],
+    accept_multiple_files=True,
+    key="log_uploader",
 )
+
+# アップロードファイルが変更されたら古い選択状態を自動リセット
+current_upload_sig = tuple((uf.name, uf.size) for uf in uploaded_files) if uploaded_files else ()
+if st.session_state.get("last_upload_sig") != current_upload_sig:
+    st.session_state.last_upload_sig = current_upload_sig
+    for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks"]:
+        if k in st.session_state:
+            del st.session_state[k]
 
 df = None
 if uploaded_files:
     dfs = []
-    for uf in uploaded_files:
-        parsed = read_uploaded_log(uf)
-        if parsed is not None:
-            session_label = os.path.splitext(uf.name)[0]
-            parsed["session_name"] = session_label
-            dfs.append(parsed)
+    with st.spinner("アップロードされたログを解析しています..."):
+        for uf in uploaded_files:
+            parsed = read_uploaded_log(uf)
+            if parsed is not None and not parsed.empty:
+                session_label = os.path.splitext(uf.name)[0]
+                parsed["session_name"] = session_label
+                dfs.append(parsed)
     if dfs:
         df = pd.concat(dfs, ignore_index=True)
 elif use_demo:
@@ -785,7 +824,6 @@ if "tgt_id" not in st.session_state or st.session_state.tgt_id not in visible_id
 if "lap_marks" not in st.session_state:
     st.session_state.lap_marks = {}
 
-# サイドバーのselect_box初期値も確実に有効値へ同期
 st.session_state.sidebar_ref = st.session_state.ref_id
 st.session_state.sidebar_tgt = st.session_state.tgt_id
 

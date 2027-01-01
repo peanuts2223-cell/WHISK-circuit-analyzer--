@@ -20,59 +20,67 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# コースプリセット（位置情報＆主要コーナー＆ストレート区間定義）
+# コースプリセット（公式名称・全長に基づくコーナー＆ストレート区間定義）
 # ==============================================================================
 TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
         "lat0": 34.8433,
         "lon0": 136.5388,
         "default_car": "FF軽自動車 (N-ONE)",
+        # フルコース全長: 5,807m
         "corners": [
-            ("1-2コーナー", 600, 1050),
-            ("S字(2つ目)", 1150, 1450),
-            ("S字(3-4つ目)", 1450, 1780),
-            ("デグナー(1つ目)", 1800, 2020),
-            ("デグナー(2つ目)", 2020, 2260),
-            ("ヘアピン", 2500, 2780),
-            ("200R", 2950, 3250),
-            ("スプーン(入口)", 3400, 3720),
-            ("スプーン(出口)", 3720, 4050),
-            ("130R", 4400, 4680),
-            ("シケイン", 5000, 5350),
+            ("1-2コーナー", 520, 960),
+            ("S字(1-2つ目)", 1000, 1340),
+            ("逆バンク", 1400, 1680),
+            ("ダンロップ", 1720, 1960),
+            ("デグナー(1つ目)", 2020, 2240),
+            ("デグナー(2つ目)", 2250, 2480),
+            ("ヘアピン", 2720, 2980),
+            ("200R", 3150, 3450),
+            ("スプーン(入口)", 3580, 3860),
+            ("スプーン(出口)", 3870, 4150),
+            ("130R", 4780, 5020),
+            ("シケイン(Astemo)", 5200, 5500),
         ],
         "straights": [
-            ("ホームストレート", 0, 580),
-            ("西ストレート", 4050, 4400),
+            ("ホームストレート", 0, 500),
+            ("西ストレート", 4180, 4750),
         ],
     },
     "富士スピードウェイ（レーシングコース）": {
         "lat0": 35.3725,
         "lon0": 138.9220,
         "default_car": "スポーツカー (GR86/Civic)",
+        # レーシングコース全長: 4,563m
         "corners": [
-            ("TGR(1コーナー)", 1200, 1550),
-            ("コカ・コーラ", 1700, 2100),
-            ("100R", 2300, 2700),
-            ("アドバン", 2800, 3150),
-            ("ダンロップ", 3400, 3750),
+            ("TGR(1コーナー)", 1020, 1300),
+            ("コカ・コーラ", 1500, 1820),
+            ("100R", 1980, 2400),
+            ("ADVAN(ヘアピン)", 2480, 2760),
+            ("300R", 2850, 3120),
+            ("ダンロップ", 3180, 3480),
+            ("GRスープラ(最終)", 3820, 4180),
         ],
         "straights": [
-            ("ホームストレート", 0, 1150),
+            ("ホームストレート", 0, 1000),
+            ("100R前・300R周辺", 2760, 2850),
         ],
     },
     "筑波サーキット（TC2000）": {
         "lat0": 36.1927,
         "lon0": 140.0963,
         "default_car": "FF軽自動車 (N-ONE)",
+        # TC2000全長: 2,045m
         "corners": [
-            ("1コーナー", 250, 480),
-            ("1ヘアピン", 700, 950),
-            ("ダンロップ", 1100, 1300),
-            ("2ヘアピン", 1350, 1580),
-            ("最終コーナー", 1750, 2020),
+            ("1コーナー", 260, 440),
+            ("S字", 480, 660),
+            ("1ヘアピン", 700, 900),
+            ("ダンロップ", 1020, 1200),
+            ("2ヘアピン", 1280, 1480),
+            ("最終コーナー", 1720, 1940),
         ],
         "straights": [
-            ("バックストレート", 1580, 1750),
+            ("バックストレート", 1480, 1710),
         ],
     },
     "その他・フリー設定": {
@@ -378,7 +386,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（全幅大マップ ＋ YouTube風レンジスライダー付きグラフ）
+# 3. グラフ描画コンポーネント（全幅大マップ ＋ YouTube風レンジスライダー追従）
 # ==============================================================================
 def plot_track_map_with_corners(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
@@ -583,6 +591,18 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
 
     # 最下段のX軸に YouTube のような横スライドバー（rangeslider）を追加
     last_row = len(channels)
+    max_d = float(dist[-1]) if len(dist) > 0 else 1000.0
+    # 初期・追従時の表示幅（例：1200m幅でズーム表示）
+    view_span = min(1200.0, max_d)
+    x_start = max(0.0, float(curr_d) - view_span * 0.5)
+    x_end = min(max_d, x_start + view_span)
+    if x_end - x_start < view_span:
+        x_start = max(0.0, x_end - view_span)
+
+    fig.update_xaxes(
+        range=[x_start, x_end],
+        row=last_row, col=1,
+    )
     fig.update_xaxes(
         title_text="距離 (m)",
         row=last_row, col=1,
@@ -952,7 +972,6 @@ max_d_int = int(grid_dist[-1]) if len(grid_dist) > 0 else 100
 if "curr_dist_m" not in st.session_state:
     st.session_state.curr_dist_m = min(600, max_d_int)
 
-# URLクエリパラメータからのタップ位置受け取り
 if "d" in st.query_params:
     try:
         q_d = int(st.query_params["d"])
@@ -991,7 +1010,6 @@ if btn6.button("末尾 ⏭", use_container_width=True):
     st.query_params["d"] = str(st.session_state.curr_dist_m)
     st.rerun()
 
-# タップした位置に即座に移動するカスタム・シークバー（HTML/CSS）
 n_bins = 40
 pct_now = (st.session_state.curr_dist_m / max_d_int * 100.0) if max_d_int > 0 else 0.0
 
@@ -1023,7 +1041,6 @@ seekbar_html = f"""
 """
 st.markdown(seekbar_html, unsafe_allow_html=True)
 
-# 細かい10m単位の調整用にスライダーも併用
 selected_dist_m = st.slider(
     "確認位置（距離 m）",
     min_value=0,
@@ -1038,7 +1055,6 @@ if selected_dist_m != st.session_state.curr_dist_m:
     st.query_params["d"] = str(selected_dist_m)
     st.rerun()
 
-# コーナー名ワンタップジャンプボタン
 if active_corners:
     st.caption("コーナーへワンタップ移動（ボトム地点）")
     c_cols = st.columns(min(6, len(active_corners)))

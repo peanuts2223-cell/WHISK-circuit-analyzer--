@@ -385,32 +385,41 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋メインマップ＋多チャンネル）
+# 3. グラフ描画コンポーネント（ミニマップ＋航空写真メインマップ＋多チャンネル）
 # ==============================================================================
-def plot_mini_track_map_satellite(x_ref, y_ref, current_idx=0):
+def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
-    fig.add_trace(go.Scattermapbox(
+    fig.add_trace(go.Scattermap(
         mode="lines",
-        lon=x_ref, lat=y_ref,
+        lon=lon_ref, lat=lat_ref,
         line=dict(width=4, color="#38d39f"),
         hoverinfo="skip", showlegend=False,
     ))
-    fig.add_trace(go.Scattermapbox(
+    fig.add_trace(go.Scattermap(
         mode="markers",
-        lon=[x_ref[0]], lat=[y_ref[0]],
+        lon=[lon_ref[0]], lat=[lat_ref[0]],
         marker=dict(size=10, symbol="square", color="#f5c542"),
         hoverinfo="skip", showlegend=False,
     ))
-    fig.add_trace(go.Scattermapbox(
+    fig.add_trace(go.Scattermap(
         mode="markers",
-        lon=[x_ref[current_idx]], lat=[y_ref[current_idx]],
+        lon=[lon_ref[current_idx]], lat=[lat_ref[current_idx]],
         marker=dict(size=14, color="#ff5c5c"),
         hoverinfo="skip", showlegend=False,
     ))
     fig.update_layout(
-        mapbox=dict(
-            style="open-street-map",
-            center=dict(lon=float(np.mean(x_ref)), lat=float(np.mean(y_ref))),
+        map=dict(
+            style="white-bg",
+            layers=[
+                {
+                    "below": "traces",
+                    "sourcetype": "raster",
+                    "source": [
+                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+                    ],
+                }
+            ],
+            center=dict(lon=float(np.mean(lon_ref)), lat=float(np.mean(lat_ref))),
             zoom=13,
         ),
         paper_bgcolor="rgba(0,0,0,0)",
@@ -429,14 +438,15 @@ def plot_track_map_satellite(
     if worst_seg is not None:
         w_mask = (dist >= worst_seg["start_m"]) & (dist <= worst_seg["end_m"])
         if np.any(w_mask):
-            fig.add_trace(go.Scattermapbox(
+            fig.add_trace(go.Scattermap(
                 mode="lines",
                 lon=lon_ref[w_mask], lat=lat_ref[w_mask],
                 line=dict(color="rgba(186, 104, 200, 0.8)", width=12),
                 hoverinfo="skip", showlegend=False,
             ))
-            mid_i = int(np.where(w_mask)[0].size // 2)
-            fig.add_trace(go.Scattermapbox(
+            w_idxs = np.where(w_mask)[0]
+            mid_i = int(w_idxs[len(w_idxs) // 2])
+            fig.add_trace(go.Scattermap(
                 mode="text",
                 lon=[lon_ref[mid_i]], lat=[lat_ref[mid_i]],
                 text=[f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>"],
@@ -445,21 +455,21 @@ def plot_track_map_satellite(
             ))
 
     if show_tgt_line:
-        fig.add_trace(go.Scattermapbox(
+        fig.add_trace(go.Scattermap(
             mode="lines",
             lon=lon_tgt, lat=lat_tgt,
-            line=dict(color="rgba(255,213,79,0.5)", width=2, dash="dot"),
+            line=dict(color="rgba(255,213,79,0.5)", width=2),
             hoverinfo="skip", showlegend=False,
         ))
 
-    fig.add_trace(go.Scattermapbox(
+    fig.add_trace(go.Scattermap(
         mode="lines",
         lon=lon_ref, lat=lat_ref,
         line=dict(color="#38d39f", width=4),
         hoverinfo="skip", showlegend=False,
     ))
 
-    fig.add_trace(go.Scattermapbox(
+    fig.add_trace(go.Scattermap(
         mode="markers+text",
         lon=[lon_ref[0]], lat=[lat_ref[0]],
         marker=dict(symbol="square", size=12, color="#f5c542"),
@@ -481,7 +491,7 @@ def plot_track_map_satellite(
             badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
             label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f}kmh"
 
-            fig.add_trace(go.Scattermapbox(
+            fig.add_trace(go.Scattermap(
                 mode="markers+text",
                 lon=[lon_ref[min_idx]], lat=[lat_ref[min_idx]],
                 marker=dict(size=8, color=badge_color),
@@ -490,7 +500,7 @@ def plot_track_map_satellite(
                 hoverinfo="skip", showlegend=False,
             ))
 
-    fig.add_trace(go.Scattermapbox(
+    fig.add_trace(go.Scattermap(
         mode="markers+text",
         lon=[lon_ref[current_idx]], lat=[lat_ref[current_idx]],
         marker=dict(size=14, color="#ffffff"),
@@ -504,7 +514,7 @@ def plot_track_map_satellite(
     frame_indices = np.linspace(0, len(lon_ref) - 1, min(n_frames, len(lon_ref)), dtype=int).tolist()
     frames = [
         go.Frame(
-            data=[go.Scattermapbox(lon=[float(lon_ref[i])], lat=[float(lat_ref[i])], text=[f"<b>{speed_ref[i]:.0f} km/h</b>"])],
+            data=[go.Scattermap(lon=[float(lon_ref[i])], lat=[float(lat_ref[i])], text=[f"<b>{speed_ref[i]:.0f} km/h</b>"])],
             traces=[moving_trace_idx],
             name=str(i),
         )
@@ -525,8 +535,17 @@ def plot_track_map_satellite(
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
     fig.update_layout(
-        mapbox=dict(
-            style="open-street-map",
+        map=dict(
+            style="white-bg",
+            layers=[
+                {
+                    "below": "traces",
+                    "sourcetype": "raster",
+                    "source": [
+                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+                    ],
+                }
+            ],
             center=dict(lon=float(np.mean(lon_ref)), lat=float(np.mean(lat_ref))),
             zoom=13,
         ),

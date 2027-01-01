@@ -311,7 +311,7 @@ def generate_demo_df() -> pd.DataFrame:
     return pd.concat(laps_data, ignore_index=True)
 
 # ==============================================================================
-# 2. 座標変換・共通距離グリッド補間（高速化のため max_pts を最適化）
+# 2. 座標変換・共通距離グリッド補間
 # ==============================================================================
 def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
     lat = np.asarray(lat, dtype=float)
@@ -386,37 +386,10 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（横長トリミング＆細いライン＋航空写真）
+# 3. グラフ描画コンポーネント（ミニマップ＋擬似サーキット＆GPS重ね書き）
 # ==============================================================================
-def compute_map_zoom_and_center(lon_arr, lat_arr, width_px=1200, height_px=420, pad=1.18):
-    lon_min, lon_max = float(np.nanmin(lon_arr)), float(np.nanmax(lon_arr))
-    lat_min, lat_max = float(np.nanmin(lat_arr)), float(np.nanmax(lat_arr))
-    center_lon = (lon_min + lon_max) / 2.0
-    center_lat = (lat_min + lat_max) / 2.0
-
-    # 経度・緯度スパン（Web Mercator考慮）
-    lon_span = max((lon_max - lon_min) * pad, 1e-4)
-    lat_span = max((lat_max - lat_min) * pad, 1e-4)
-    cos_lat = max(np.cos(np.radians(center_lat)), 0.1)
-
-    zoom_x = np.log2((360.0 * width_px) / (256.0 * lon_span))
-    zoom_y = np.log2((360.0 * height_px) / (256.0 * (lat_span / cos_lat)))
-    zoom = float(np.clip(min(zoom_x, zoom_y), 11.0, 17.0))
-
-    # コースに隣接する範囲だけでパン制限（余計な周辺領域を切り取る）
-    bounds = {
-        "west": lon_min - lon_span * 0.25,
-        "east": lon_max + lon_span * 0.25,
-        "south": lat_min - lat_span * 0.25,
-        "north": lat_max + lat_span * 0.25,
-    }
-    return center_lon, center_lat, zoom, bounds
-
 @st.cache_data(show_spinner=False)
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
-    center_lon, center_lat, zoom, bounds = compute_map_zoom_and_center(
-        lon_ref, lat_ref, width_px=1100, height_px=180, pad=1.15
-    )
     fig = go.Figure()
     fig.add_trace(go.Scattermap(
         mode="lines",
@@ -448,9 +421,8 @@ def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
                     ],
                 }
             ],
-            center=dict(lon=center_lon, lat=center_lat),
-            zoom=zoom,
-            bounds=bounds,
+            center=dict(lon=float(np.mean(lon_ref)), lat=float(np.mean(lat_ref))),
+            zoom=13,
         ),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
@@ -459,62 +431,148 @@ def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     )
     return fig
 
-def plot_track_map_satellite(
-    lat_ref, lon_ref, lat_tgt, lon_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
-    current_idx=0, corner_defs=None, show_tgt_line=True, worst_seg=None
-):
-    map_height = 420
-    center_lon, center_lat, zoom, bounds = compute_map_zoom_and_center(
-        lon_ref, lat_ref, width_px=1280, height_px=map_height, pad=1.18
-    )
+def _smooth_closed_curve(arr, window=5):
+    if window <= 1:
+        return arr.copy()
+    k = np.ones(window) / window
+    pad = window // 2
+    padded = np.concatenate([arr[-pad:], arr, arr[:pad]])
+    return np.convolve(padded, k, mode="valid")
 
+def plot_pseudo_circuit_map(
+    x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist,
+    current_idx=0, corner_defs=None, show_tgt_line=True, show_curbs=True,
+    track_width=12.0, curv_thresh=0.008, worst_seg=None
+):
     fig = go.Figure()
 
+    # 中心線を滑らかにして法線ベクトルと符号付き曲率を算出
+    cx = _smooth_closed_curve(x_ref, window=5)
+    cy = _smooth_closed_curve(y_ref, window=5)
+    dx = np.gradient(cx)
+    dy = np.gradient(cy)
+    ddx = np.gradient(dx)
+    ddy = np.gradient(dy)
+    norm = np.maximum(np.hypot(dx, dy), 1e-6)
+    tx, ty = dx / norm, dy / norm
+    nx, ny = -ty, tx
+    curvature = (dx * ddy - dy * ddx) / (norm ** 3)
+
+    hw = track_width / 2.0
+    lx, ly = cx + nx * hw, cy + ny * hw
+    rx, ry = cx - nx * hw, cy - ny * hw
+
+    # 1) アスファルト路面ポリゴン
+    road_x = np.concatenate([lx, rx[::-1], [lx[0]]])
+    road_y = np.concatenate([ly, ry[::-1], [ly[0]]])
+    fig.add_trace(go.Scatter(
+        x=road_x, y=road_y,
+        fill="toself",
+        fillcolor="#2f333a",
+        line=dict(color="rgba(0,0,0,0)", width=0),
+        hoverinfo="skip", showlegend=False,
+    ))
+
+    # 2) コース端の白線（トラックリミット）
+    fig.add_trace(go.Scatter(
+        x=np.append(lx, lx[0]), y=np.append(ly, ly[0]),
+        mode="lines",
+        line=dict(color="rgba(255,255,255,0.8)", width=1.4),
+        hoverinfo="skip", showlegend=False,
+    ))
+    fig.add_trace(go.Scatter(
+        x=np.append(rx, rx[0]), y=np.append(ry, ry[0]),
+        mode="lines",
+        line=dict(color="rgba(255,255,255,0.8)", width=1.4),
+        hoverinfo="skip", showlegend=False,
+    ))
+
+    # 3) 縁石（曲率が高いコーナー内側を赤白で表示）
+    if show_curbs:
+        curb_w = max(1.8, track_width * 0.22)
+        n = len(cx)
+        for side, bx, by, mask in [
+            (1, lx, ly, curvature > curv_thresh),
+            (-1, rx, ry, curvature < -curv_thresh),
+        ]:
+            idxs = np.where(mask)[0]
+            if len(idxs) == 0:
+                continue
+            red_x, red_y = [], []
+            wht_x, wht_y = [], []
+            for i in idxs:
+                j = (i + 1) % n
+                seg_x = [bx[i], bx[j], bx[j] + side * nx[j] * curb_w, bx[i] + side * nx[i] * curb_w, None]
+                seg_y = [by[i], by[j], by[j] + side * ny[j] * curb_w, by[i] + side * ny[i] * curb_w, None]
+                if (i // 2) % 2 == 0:
+                    red_x.extend(seg_x)
+                    red_y.extend(seg_y)
+                else:
+                    wht_x.extend(seg_x)
+                    wht_y.extend(seg_y)
+            if red_x:
+                fig.add_trace(go.Scatter(
+                    x=red_x, y=red_y, mode="lines",
+                    line=dict(color="#e53935", width=3.5),
+                    hoverinfo="skip", showlegend=False,
+                ))
+            if wht_x:
+                fig.add_trace(go.Scatter(
+                    x=wht_x, y=wht_y, mode="lines",
+                    line=dict(color="#f5f5f5", width=3.5),
+                    hoverinfo="skip", showlegend=False,
+                ))
+
+    # 4) ワースト区間ハイライト
     if worst_seg is not None:
         w_mask = (dist >= worst_seg["start_m"]) & (dist <= worst_seg["end_m"])
         if np.any(w_mask):
-            fig.add_trace(go.Scattermap(
+            fig.add_trace(go.Scatter(
+                x=x_ref[w_mask], y=y_ref[w_mask],
                 mode="lines",
-                lon=lon_ref[w_mask], lat=lat_ref[w_mask],
-                line=dict(color="rgba(186, 104, 200, 0.7)", width=8),
+                line=dict(color="rgba(186, 104, 200, 0.75)", width=7),
                 hoverinfo="skip", showlegend=False,
             ))
             w_idxs = np.where(w_mask)[0]
             mid_i = int(w_idxs[len(w_idxs) // 2])
-            fig.add_trace(go.Scattermap(
+            fig.add_trace(go.Scatter(
+                x=[x_ref[mid_i]], y=[y_ref[mid_i]],
                 mode="text",
-                lon=[lon_ref[mid_i]], lat=[lat_ref[mid_i]],
                 text=[f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>"],
                 textfont=dict(color="#ce93d8", size=12),
                 hoverinfo="skip", showlegend=False,
             ))
 
+    # 5) 比較ラップ（Target）のGPSライン
     if show_tgt_line:
-        fig.add_trace(go.Scattermap(
+        fig.add_trace(go.Scatter(
+            x=x_tgt, y=y_tgt,
             mode="lines",
-            lon=lon_tgt, lat=lat_tgt,
-            line=dict(color="rgba(255,213,79,0.5)", width=1.5),
+            line=dict(color="rgba(255, 213, 79, 0.65)", width=1.6, dash="dot"),
             hoverinfo="skip", showlegend=False,
         ))
 
-    fig.add_trace(go.Scattermap(
+    # 6) 基準ラップ（Ref）のGPSライン
+    fig.add_trace(go.Scatter(
+        x=x_ref, y=y_ref,
         mode="lines",
-        lon=lon_ref, lat=lat_ref,
-        line=dict(color="rgba(56, 211, 159, 0.85)", width=2),
+        line=dict(color="#38d39f", width=2.2),
         hoverinfo="skip", showlegend=False,
     ))
 
-    fig.add_trace(go.Scattermap(
-        mode="markers+text",
-        lon=[lon_ref[0]], lat=[lat_ref[0]],
-        marker=dict(symbol="square", size=10, color="#f5c542"),
-        text=["<b>S/F</b>"], textposition="bottom right",
-        textfont=dict(color="white", size=12),
+    # 7) S/F ライン
+    fig.add_trace(go.Scatter(
+        x=[lx[0], rx[0]], y=[ly[0], ry[0]],
+        mode="lines+text",
+        line=dict(color="#f5c542", width=3.5),
+        text=["<b>S/F</b>", ""], textposition="bottom right",
+        textfont=dict(color="#f5c542", size=12),
         hoverinfo="skip", showlegend=False,
     ))
 
+    # 8) コーナーラベル
     if corner_defs:
-        for i, (name, d_start, d_end) in enumerate(corner_defs):
+        for name, d_start, d_end in corner_defs:
             mask = (dist >= d_start) & (dist <= d_end)
             if not np.any(mask):
                 continue
@@ -526,19 +584,20 @@ def plot_track_map_satellite(
             badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
             label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f}kmh"
 
-            fig.add_trace(go.Scattermap(
+            fig.add_trace(go.Scatter(
+                x=[x_ref[min_idx]], y=[y_ref[min_idx]],
                 mode="markers+text",
-                lon=[lon_ref[min_idx]], lat=[lat_ref[min_idx]],
                 marker=dict(size=7, color=badge_color),
                 text=[label], textposition="top center",
-                textfont=dict(color=badge_color, size=11),
+                textfont=dict(color=badge_color, size=10),
                 hoverinfo="skip", showlegend=False,
             ))
 
-    fig.add_trace(go.Scattermap(
+    # 9) 現在位置マーカー（アニメーション対象）
+    fig.add_trace(go.Scatter(
+        x=[float(x_ref[current_idx])], y=[float(y_ref[current_idx])],
         mode="markers+text",
-        lon=[lon_ref[current_idx]], lat=[lat_ref[current_idx]],
-        marker=dict(size=12, color="#ffffff"),
+        marker=dict(size=13, color="#ffffff", line=dict(color="#111318", width=2)),
         text=[f"<b>{speed_ref[current_idx]:.0f} km/h</b>"],
         textposition="top center", textfont=dict(color="#ffffff", size=13),
         hoverinfo="skip", showlegend=False,
@@ -546,10 +605,13 @@ def plot_track_map_satellite(
     moving_trace_idx = len(fig.data) - 1
 
     n_frames = 120
-    frame_indices = np.linspace(0, len(lon_ref) - 1, min(n_frames, len(lon_ref)), dtype=int).tolist()
+    frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
     frames = [
         go.Frame(
-            data=[go.Scattermap(lon=[float(lon_ref[i])], lat=[float(lat_ref[i])], text=[f"<b>{speed_ref[i]:.0f} km/h</b>"])],
+            data=[go.Scatter(
+                x=[float(x_ref[i])], y=[float(y_ref[i])],
+                text=[f"<b>{speed_ref[i]:.0f} km/h</b>"]
+            )],
             traces=[moving_trace_idx],
             name=str(i),
         )
@@ -570,26 +632,13 @@ def plot_track_map_satellite(
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
     fig.update_layout(
-        map=dict(
-            style="white-bg",
-            layers=[
-                {
-                    "below": "traces",
-                    "sourcetype": "raster",
-                    "source": [
-                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-                    ],
-                }
-            ],
-            center=dict(lon=center_lon, lat=center_lat),
-            zoom=zoom,
-            bounds=bounds,
-        ),
         template="plotly_dark",
         paper_bgcolor="#111318",
-        plot_bgcolor="#111318",
+        plot_bgcolor="#1d2b1d",
+        xaxis=dict(showgrid=False, zeroline=False, showticklabels=False, scaleanchor="y", scaleratio=1),
+        yaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
         margin=dict(l=0, r=0, t=6, b=50),
-        height=map_height,
+        height=440,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
             x=0.01, y=-0.02, bgcolor="#1f3b4d", bordercolor="#38d39f",
@@ -1115,6 +1164,11 @@ st.sidebar.header("3. 位置ズレ補正")
 corner_offset_m = st.sidebar.slider("コーナー位置補正 (m)", -2000, 2000, 0, step=20)
 tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", -200, 200, 0, step=5)
 
+st.sidebar.header("4. 擬似サーキット設定")
+show_curbs = st.sidebar.checkbox("縁石を表示", value=True)
+track_width_m = st.sidebar.slider("コース幅 (m)", 6.0, 25.0, 12.0, step=1.0)
+curv_thresh = st.sidebar.slider("縁石の曲率しきい値", 0.002, 0.020, 0.008, step=0.001, format="%.3f")
+
 ref_sess, ref_lap_str = ref_id.split(" | Lap ")
 tgt_sess, tgt_lap_str = tgt_id.split(" | Lap ")
 lap_ref_num = int(ref_lap_str)
@@ -1130,8 +1184,6 @@ lap_tgt_num = int(tgt_lap_str)
 )
 
 lon_ref = df_ref["longitude"].values
-lat_tgt = df_tgt["latitude"].values
-lon_tgt = df_tgt["longitude"].values
 lat_ref = df_ref["latitude"].values
 
 active_corners = [
@@ -1227,16 +1279,18 @@ segments = extract_coaching_features(
 )
 worst_seg = segments[0] if segments else None
 
-# --- 横長トリミング航空写真メインマップ ---
+# --- 擬似サーキット＋GPSデータ重ね合わせマップ ---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
-fig_map = plot_track_map_satellite(
-    lat_ref, lon_ref, lat_tgt, lon_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
-    grid_dist, accel_state_ref, current_idx, active_corners,
+fig_map = plot_pseudo_circuit_map(
+    x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
+    grid_dist, current_idx, active_corners,
+    show_tgt_line=True, show_curbs=show_curbs,
+    track_width=track_width_m, curv_thresh=curv_thresh,
     worst_seg=worst_seg,
 )
 st.plotly_chart(fig_map, use_container_width=True)
 
-# --- 航空写真の下に配置したコーナーへワンタップ移動ボタン ---
+# --- マップ直下のコーナーへワンタップ移動ボタン ---
 if active_corners:
     st.caption("コーナーへワンタップ移動（ボトム地点）")
     c_cols = st.columns(min(6, len(active_corners)))
@@ -1280,7 +1334,7 @@ hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "la
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
-    # ミニマップをグラフの直上に隣接配置（航空写真＋横長トリミング＋細いライン）
+    # ミニマップは航空写真＋元の縮尺（zoom=13）を維持し、グラフ直上に配置
     st.plotly_chart(
         plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx),
         use_container_width=True,

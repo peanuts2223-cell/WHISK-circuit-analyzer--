@@ -1168,6 +1168,7 @@ if st.session_state.hidden_laps:
         st.session_state.hidden_laps.clear()
         st.rerun()
 
+# --- 距離の内部状態管理（確認バーは削除済み）---
 max_d_int = int(grid_dist[-1]) if len(grid_dist) > 0 else 100
 if "curr_dist_m" not in st.session_state:
     st.session_state.curr_dist_m = min(600, max_d_int)
@@ -1183,47 +1184,6 @@ if "d" in st.query_params:
 st.session_state.curr_dist_m = max(0, min(st.session_state.curr_dist_m, max_d_int))
 current_idx = int(np.argmin(np.abs(grid_dist - st.session_state.curr_dist_m)))
 curr_d = grid_dist[current_idx]
-
-sb_col, mm_col = st.columns([4.2, 1.0])
-with sb_col:
-    st.markdown(f"**確認位置：{st.session_state.curr_dist_m} m**（バーをタップして移動）")
-    n_bins = 40
-    pct_now = (st.session_state.curr_dist_m / max_d_int * 100.0) if max_d_int > 0 else 0.0
-
-    bar_segments = []
-    for b in range(n_bins):
-        target_d = int(round((b / (n_bins - 1)) * max_d_int))
-        seg_left = (b / n_bins) * 100.0
-        seg_width = 100.0 / n_bins
-        bar_segments.append(
-            f'<a href="?d={target_d}" target="_self" title="{target_d} m" '
-            f'style="position:absolute; left:{seg_left:.2f}%; width:{seg_width:.2f}%; top:0; bottom:0; z-index:2; text-decoration:none;"></a>'
-        )
-
-    seekbar_html = f"""
-    <div style="margin: 6px 0 8px 0;">
-      <div style="position:relative; height:28px; background:#262b36; border-radius:14px; border:1px solid #444b5a; overflow:hidden; cursor:pointer;">
-        <div style="position:absolute; left:0; top:0; bottom:0; width:{pct_now:.2f}%; background:linear-gradient(90deg, #1f6feb, #38d39f); border-radius:14px 0 0 14px; z-index:1;"></div>
-        <div style="position:absolute; left:calc({pct_now:.2f}% - 9px); top:4px; width:18px; height:18px; background:#ffffff; border:2px solid #111318; border-radius:50%; z-index:3; pointer-events:none; box-shadow:0 0 4px rgba(0,0,0,0.6);"></div>
-        {''.join(bar_segments)}
-      </div>
-      <div style="display:flex; justify-content:space-between; font-size:11px; color:#aaaaaa; margin-top:3px;">
-        <span>0 m</span>
-        <span>{max_d_int // 4} m</span>
-        <span>{max_d_int // 2} m</span>
-        <span>{(max_d_int * 3) // 4} m</span>
-        <span>{max_d_int} m</span>
-      </div>
-    </div>
-    """
-    st.markdown(seekbar_html, unsafe_allow_html=True)
-
-with mm_col:
-    st.plotly_chart(
-        plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx),
-        use_container_width=True,
-        config={"displayModeBar": False, "staticPlot": True},
-    )
 
 if active_corners:
     st.caption("コーナーへワンタップ移動（ボトム地点）")
@@ -1246,6 +1206,7 @@ segments = extract_coaching_features(
 )
 worst_seg = segments[0] if segments else None
 
+# --- フルサイズ航空写真メインマップ ---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_track_map_satellite(
     lat_ref, lon_ref, lat_tgt, lon_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
@@ -1254,6 +1215,7 @@ fig_map = plot_track_map_satellite(
 )
 st.plotly_chart(fig_map, use_container_width=True)
 
+# --- マップ直下の同期HUD（現在の区間を2段＆大きい文字で表示）---
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
     curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
 )
@@ -1281,6 +1243,13 @@ hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "la
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
+    # ミニマップをグラフの直上に隣接配置
+    st.plotly_chart(
+        plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx),
+        use_container_width=True,
+        config={"displayModeBar": False, "staticPlot": True},
+    )
+
     channels_cfg = {
         "speed_kmh": v_ref_arr,
         "speed_kmh_tgt": v_tgt_arr,

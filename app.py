@@ -1,5 +1,6 @@
 import io
 import os
+import time
 import zipfile
 import numpy as np
 import pandas as pd
@@ -303,7 +304,7 @@ def generate_demo_df() -> pd.DataFrame:
     return pd.concat(laps_data, ignore_index=True)
 
 # ==============================================================================
-# 2. 座標変換 & 共通距離グリッドへの線形補間（距離オフセット微調整対応）
+# 2. 座標変換・共通距離グリッド補間・コーナー自動検出
 # ==============================================================================
 def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
     lat = np.asarray(lat, dtype=float)
@@ -314,28 +315,39 @@ def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
     y = R * np.radians(lat - lat0)
     return x, y
 
-def compute_spatial_alignment(d_ref, d_tgt, lat0, lon0):
-    x_ref, y_ref = latlon_to_xy(d_ref["latitude"], d_ref["longitude"], lat0, lon0)
-    x_tgt, y_tgt = latlon_to_xy(d_tgt["latitude"], d_tgt["longitude"], lat0, lon0)
-
-    n_pts = min(len(x_ref), len(x_tgt))
-    x_ref, y_ref = x_ref[:n_pts], y_ref[:n_pts]
-    x_tgt, y_tgt = x_tgt[:n_pts], y_tgt[:n_pts]
-
-    dx = np.gradient(x_ref)
-    dy = np.gradient(y_ref)
-    norm = np.where(np.hypot(dx, dy) == 0, 1e-6, np.hypot(dx, dy))
-    nx = -dy / norm
-    ny = dx / norm
-
-    lat_offset = (x_tgt - x_ref) * nx + (y_tgt - y_ref) * ny
-    return lat_offset, x_ref, y_ref, x_tgt, y_tgt
-
 def classify_accel_state(speed_kmh):
     state = np.zeros(len(speed_kmh), dtype=int)
     state[speed_kmh >= 120] = 1
     state[speed_kmh <= 80] = -1
     return state
+
+def detect_corners_from_speed(dist, speed_kmh, min_prominence=12.0, min_gap_m=180.0):
+    """実データの速度の谷（ローカルミニマム）からコーナー区間を自動検出する"""
+    if len(dist) < 20:
+        return []
+    # ノイズ除去のための移動平均
+    k = max(3, len(speed_kmh) // 120)
+    if k % 2 == 0:
+        k += 1
+    spd_s = np.convolve(speed_kmh, np.ones(k) / k, mode="same")
+
+    valleys = []
+    for i in range(k, len(spd_s) - k):
+        if spd_s[i] <= spd_s[i - 1] and spd_s[i] <= spd_s[i + 1]:
+            w_l = max(0, i - k * 4)
+            w_r = min(len(spd_s), i + k * 4)
+            local_max = max(float(np.max(spd_s[w_l:i + 1])), float(np.max(spd_s[i:w_r])))
+            if local_max - spd_s[i] >= min_prominence:
+                if not valleys or (dist[i] - dist[valleys[-1]] >= min_gap_m):
+                    valleys.append(i)
+                elif spd_s[i] < spd_s[valleys[-1]]:
+                    valleys[-1] = i
+
+    corners = []
+    for idx, v_i in enumerate(valleys, start=1):
+        d_c = float(dist[v_i])
+        corners.append((f"C{idx}", max(0.0, d_c - 65.0), min(float(dist[-1]), d_c + 65.0)))
+    return corners
 
 @st.cache_data(show_spinner=False)
 def prepare_comparison_data(
@@ -375,12 +387,11 @@ def prepare_comparison_data(
     v_ref_arr = df_ref_ds["speed_kmh"].values
     v_tgt_arr = df_tgt_ds["speed_kmh"].values
 
-    lat_offset, x_ref, y_ref, x_tgt, y_tgt = compute_spatial_alignment(
-        df_ref_ds, df_tgt_ds, lat0, lon0
-    )
+    x_ref, y_ref = latlon_to_xy(df_ref_ds["latitude"], df_ref_ds["longitude"], lat0, lon0)
+    x_tgt, y_tgt = latlon_to_xy(df_tgt_ds["latitude"], df_tgt_ds["longitude"], lat0, lon0)
     accel_state_ref = classify_accel_state(v_ref_arr)
 
-    return df_ref_ds, df_tgt_ds, grid_dist, v_ref_arr, v_tgt_arr, lat_offset, x_ref, y_ref, x_tgt, y_tgt, accel_state_ref
+    return df_ref_ds, df_tgt_ds, grid_dist, v_ref_arr, v_tgt_arr, x_ref, y_ref, x_tgt, y_tgt, accel_state_ref
 
 def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     for name, d_start, d_end in corner_defs:
@@ -396,15 +407,16 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（全幅大マップ ＋ 両ボトムスピード ＋ ロス区間ハイライト）
+# 3. グラフ描画コンポーネント（全幅大マップ ＋ 共通スライダー完全同期）
 # ==============================================================================
 def plot_track_map_with_corners(
-    x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
+    x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, dist, accel_state,
     current_idx=0, corner_defs=None, show_tgt_line=True, worst_seg=None
 ):
     fig = go.Figure()
     color_map = {1: "#38d39f", -1: "#ff5c5c", 0: "#888888"}
 
+    # 1. ワースト1位のロス区間を太い紫線でハイライト
     if worst_seg is not None:
         w_mask = (dist >= worst_seg["start_m"]) & (dist <= worst_seg["end_m"])
         if np.any(w_mask):
@@ -423,6 +435,7 @@ def plot_track_map_with_corners(
                 font=dict(color="#ffffff", size=10), borderpad=3,
             )
 
+    # 2. 加減速で色分けしたコース線（表示中：Ref）
     colors = [color_map[int(s)] for s in accel_state]
     fig.add_trace(go.Scattergl(
         x=x_ref, y=y_ref, mode="markers",
@@ -444,6 +457,7 @@ def plot_track_map_with_corners(
         textfont=dict(color="white", size=11, family="sans-serif"), showlegend=False,
     ))
 
+    # 3. コーナーのボトムスピード（表示中と比較中の両方を表示）
     cx, cy = float(np.mean(x_ref)), float(np.mean(y_ref))
     if corner_defs:
         for name, d_start, d_end in corner_defs:
@@ -479,42 +493,20 @@ def plot_track_map_with_corners(
                 font=dict(color="#ffffff", size=9), borderpad=3,
             )
 
+    # 4. 共通スライダーと完全同期した現在位置マーカー
     curr_x, curr_y = float(x_ref[current_idx]), float(y_ref[current_idx])
-    fig.add_trace(go.Scatter(
-        x=[curr_x], y=[curr_y], mode="markers+text",
-        marker=dict(size=12, color="#ffffff", line=dict(color="#111111", width=2)),
-        text=[f"<b>{speed_ref[current_idx]:.0f}</b>"],
-        textposition="top center", textfont=dict(color="#ffffff", size=11),
-        showlegend=False,
+    curr_v = float(speed_ref[current_idx])
+    fig.add_trace(go.Scattergl(
+        x=[curr_x], y=[curr_y], mode="markers",
+        marker=dict(size=14, color="#ffffff", line=dict(color="#111111", width=2.5)),
+        hoverinfo="skip", showlegend=False,
     ))
-    moving_trace_idx = len(fig.data) - 1
-
-    n_frames = 240
-    frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
-    frames = [
-        go.Frame(
-            data=[go.Scatter(
-                x=[float(x_ref[i])], y=[float(y_ref[i])],
-                text=[f"<b>{speed_ref[i]:.0f}</b>"],
-            )],
-            traces=[moving_trace_idx],
-            name=str(i),
-        )
-        for i in frame_indices
-    ]
-    fig.frames = frames
-
-    if elapsed_time_ref is not None and len(elapsed_time_ref) > 1:
-        total_lap_sec = float(np.nanmax(elapsed_time_ref) - np.nanmin(elapsed_time_ref))
-        if total_lap_sec <= 0 or not np.isfinite(total_lap_sec):
-            total_lap_sec = 120.0
-    else:
-        total_lap_sec = 120.0
-
-    dur_1x_ms = max(80, int((total_lap_sec * 1000.0) / max(1, len(frame_indices))))
-    dur_2x_ms = max(40, dur_1x_ms // 2)
-    trans_1x_ms = int(dur_1x_ms * 0.9)
-    trans_2x_ms = int(dur_2x_ms * 0.9)
+    fig.add_annotation(
+        x=curr_x, y=curr_y,
+        text=f"<b>{curr_v:.0f} km/h</b>",
+        showarrow=True, arrowhead=0, ax=0, ay=-28,
+        bgcolor="#ffffff", font=dict(color="#111111", size=11), borderpad=3,
+    )
 
     fig.update_layout(
         template="plotly_dark",
@@ -522,25 +514,8 @@ def plot_track_map_with_corners(
         plot_bgcolor="#111318",
         xaxis=dict(visible=False),
         yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
-        margin=dict(l=20, r=20, t=20, b=55),
-        height=650,
-        updatemenus=[dict(
-            type="buttons", showactive=False, direction="left",
-            x=0.02, y=-0.02, bgcolor="#1f3b4d", bordercolor="#38d39f",
-            font=dict(color="white", size=11),
-            buttons=[
-                dict(label="▶ 1x再生", method="animate", args=[None, {"frame": {"duration": dur_1x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_1x_ms, "easing": "linear"}}]),
-                dict(label="▶ 2x", method="animate", args=[None, {"frame": {"duration": dur_2x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_2x_ms, "easing": "linear"}}]),
-                dict(label="⏸ 停止", method="animate", args=[[None], {"frame": {"duration": 0, "redraw": False}, "mode": "immediate", "transition": {"duration": 0}}]),
-            ],
-        )],
-        sliders=[dict(
-            active=0, x=0.30, y=-0.02, len=0.68,
-            bgcolor="#262b36", bordercolor="#444b5a",
-            font=dict(color="#aaaaaa", size=9),
-            currentvalue=dict(visible=False),
-            steps=[dict(method="animate", args=[[str(i)], {"mode": "immediate", "frame": {"duration": 0, "redraw": False}, "transition": {"duration": 0}}], label="") for i in frame_indices],
-        )],
+        margin=dict(l=10, r=10, t=10, b=10),
+        height=620,
     )
     return fig
 
@@ -588,11 +563,11 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
             fig.add_trace(go.Scattergl(x=dist, y=y_data2, mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), name="比較中", showlegend=False), row=idx, col=1)
 
         curr_v = y_data[current_idx] if current_idx < len(y_data) else y_data[-1]
-        fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=6, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
+        fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=7, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
 
         fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
 
-    fig.add_vline(x=curr_d, line_width=1.2, line_color="rgba(255,255,255,0.7)")
+    fig.add_vline(x=curr_d, line_width=1.4, line_color="rgba(255,255,255,0.85)")
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#111318",
@@ -604,25 +579,8 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
     fig.update_xaxes(title_text="距離 (m)", row=len(channels), col=1)
     return fig
 
-def plot_line_comparison(lat_offset, dist):
-    fig = go.Figure()
-    fig.add_hline(y=0, line_width=1, line_color="#888888", line_dash="dash")
-    fig.add_trace(go.Scattergl(
-        x=dist, y=lat_offset, mode="lines",
-        line=dict(color="#ff5c5c", width=2),
-        fill="tozeroy", fillcolor="rgba(255,92,92,0.1)",
-        hovertemplate="距離: %{x:.0f} m<br>横ズレ: %{y:+.2f} m<extra></extra>",
-    ))
-    fig.update_layout(
-        template="plotly_dark", paper_bgcolor="#111318", plot_bgcolor="#111318",
-        title="走行ライン比較（Target - Ref 基準比）",
-        xaxis_title="距離 (m)", yaxis_title="横ズレ量 (m)",
-        height=320, margin=dict(l=40, r=20, t=40, b=30),
-    )
-    return fig
-
 # ==============================================================================
-# 4. ストレート加速分析・ロス区間抽出（コーナー名自動判定） & Gemini AIコーチ
+# 4. ストレート加速分析・ロス区間抽出 & Gemini AIコーチ（走行ライン記述削除）
 # ==============================================================================
 def find_nearest_corner_name(start_m, end_m, corner_defs):
     if not corner_defs:
@@ -661,17 +619,13 @@ def extract_straight_acceleration(df_lap: pd.DataFrame, straight_defs: list) -> 
         })
     return results
 
-def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, lat_offset=None, window_m=150, corner_defs=None):
+def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, window_m=150, corner_defs=None):
     if len(grid_dist) < 5:
         return []
 
     diffs = np.diff(grid_dist)
     valid_diffs = diffs[(diffs > 0) & np.isfinite(diffs)]
-    if len(valid_diffs) > 0:
-        step_m = float(np.median(valid_diffs))
-    else:
-        step_m = 1.0
-
+    step_m = float(np.median(valid_diffs)) if len(valid_diffs) > 0 else 1.0
     step_m = max(step_m, 0.1)
     w_idx = max(1, min(len(grid_dist) - 1, int(window_m / step_m)))
 
@@ -691,7 +645,7 @@ def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, lat_offset=None, 
         min_ref_idx = int(np.argmin(v_ref_seg))
         min_tgt_idx = int(np.argmin(v_tgt_seg))
 
-        seg_info = {
+        top_segments.append({
             "rank": rank,
             "corner": find_nearest_corner_name(grid_dist[start_idx], grid_dist[end_idx], corner_defs),
             "start_m": int(grid_dist[start_idx]),
@@ -701,12 +655,7 @@ def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, lat_offset=None, 
             "bottom_speed_diff_kmh": round(float(v_tgt_seg[min_tgt_idx] - v_ref_seg[min_ref_idx]), 1),
             "bottom_pos_diff_m": round(float((min_tgt_idx - min_ref_idx) * step_m), 1),
             "exit_speed_diff_kmh": round(float(v_tgt_seg[-1] - v_ref_seg[-1]), 1),
-        }
-        if lat_offset is not None:
-            seg_lat = lat_offset[start_idx:end_idx]
-            seg_info["avg_line_offset_m"] = round(float(np.mean(seg_lat)), 2)
-            seg_info["max_line_offset_m"] = round(float(seg_lat[np.argmax(np.abs(seg_lat))]), 2)
-        top_segments.append(seg_info)
+        })
         mask_start = max(0, start_idx - w_idx // 2)
         mask_end = min(len(temp_diff), end_idx + w_idx // 2)
         temp_diff[mask_start:mask_end] = -999.0
@@ -742,8 +691,6 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
             f"- ボトム速度差: {s['bottom_speed_diff_kmh']:+.1f} km/h (ボトム地点のズレ: {s['bottom_pos_diff_m']:+.1f} m ※プラスは奥)\n"
             f"- 脱出速度差: {s['exit_speed_diff_kmh']:+.1f} km/h\n"
         )
-        if "max_line_offset_m" in s:
-            data_text += f"- 走行ラインのズレ(基準比): 平均 {s['avg_line_offset_m']:+.2f}m / 最大 {s['max_line_offset_m']:+.2f}m\n"
 
     prompt = f"""
 あなたは経験豊富なレーシングチームのチーフエンジニア兼ドライビングコーチです。
@@ -751,6 +698,7 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
 - コース: {track_name}
 - 車両: {car_info}
 - 符号はすべて (ターゲット - 基準) です。
+※走行ライン（GPS横ズレ）に関する言及は不要です。速度・ブレーキング・立ち上がり加速のみに絞って評価してください。
 
 【最重要：ストレート区間の加速分析】
 （左がターゲット、右が基準）
@@ -764,7 +712,7 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（位置ズレ補正スライダー ＋ 全幅大マップ ＋ 横並びHUD）
+# 5. メインUI（共通スライダー・再生ボタン完全同期 ＋ 走行ライン削除）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
@@ -880,14 +828,10 @@ tgt_id = st.sidebar.selectbox(
     on_change=sync_tgt_from_sidebar,
 )
 
-st.sidebar.header("3. 位置ズレ補正")
-corner_offset_m = st.sidebar.slider("コーナー名の位置オフセット (m)", -500, 500, 0, step=10)
+st.sidebar.header("3. コーナー表示・位置補正")
+auto_corner = st.sidebar.checkbox("速度の谷からコーナー自動検出（ズレ防止・推奨）", value=True)
+corner_offset_m = st.sidebar.slider("プリセット時のコーナー位置補正 (m)", -2000, 2000, 0, step=20)
 tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", -200, 200, 0, step=5)
-
-adjusted_corners = [
-    (name, d_s + corner_offset_m, d_e + corner_offset_m)
-    for name, d_s, d_e in track_info["corners"]
-]
 
 ref_sess, ref_lap_str = ref_id.split(" | Lap ")
 tgt_sess, tgt_lap_str = tgt_id.split(" | Lap ")
@@ -896,12 +840,20 @@ lap_tgt_num = int(tgt_lap_str)
 
 (
     df_ref, df_tgt, grid_dist, v_ref_arr, v_tgt_arr,
-    lat_offset, x_ref, y_ref, x_tgt, y_tgt, accel_state_ref
+    x_ref, y_ref, x_tgt, y_tgt, accel_state_ref
 ) = prepare_comparison_data(
     df, ref_sess, lap_ref_num, tgt_sess, lap_tgt_num,
     track_info["lat0"], track_info["lon0"], max_pts=600,
     tgt_dist_offset=tgt_dist_offset,
 )
+
+if auto_corner:
+    active_corners = detect_corners_from_speed(grid_dist, v_ref_arr)
+else:
+    active_corners = [
+        (name, d_s + corner_offset_m, d_e + corner_offset_m)
+        for name, d_s, d_e in track_info["corners"]
+    ]
 
 # --- タイトル & ボタン付きラップ一覧テーブル ---
 st.title(f"🏁 {selected_track}")
@@ -917,7 +869,7 @@ hc6.markdown("**操作**")
 
 visible_summary = lap_summary[~lap_summary["lap_id"].isin(st.session_state.hidden_laps)]
 
-with st.container(height=230):
+with st.container(height=220):
     for _, row in visible_summary.iterrows():
         lid = row["lap_id"]
         is_ref = (lid == st.session_state.ref_id)
@@ -955,7 +907,6 @@ with st.container(height=230):
             st.session_state.hidden_laps.add(lid)
             st.rerun()
 
-# 印を付ける & 非表示ラップ復帰ボタン
 mk0, mk1, mk2, mk3, mk4 = st.columns([1.2, 0.8, 0.8, 0.8, 3.0])
 mk0.markdown("**印を付ける**")
 for col, tag in zip([mk1, mk2, mk3], ["OUT", "PIT", "IN"]):
@@ -969,46 +920,68 @@ if st.session_state.hidden_laps:
         st.session_state.hidden_laps.clear()
         st.rerun()
 
-# --- グラフ同期用の位置スライダー ---
-current_idx = st.slider(
-    "グラフ・HUD連動位置（距離 m）", 0, len(grid_dist) - 1, min(150, len(grid_dist) - 1),
-    format="地点インデックス: %d"
-)
+# --- 共通再生コントロール & スライドバー（マップ・HUD・全グラフ完全同期）---
+if "curr_idx" not in st.session_state or st.session_state.curr_idx >= len(grid_dist):
+    st.session_state.curr_idx = 0
+if "is_playing" not in st.session_state:
+    st.session_state.is_playing = False
+
+ctrl1, ctrl2, ctrl3, ctrl4, ctrl5 = st.columns([0.9, 0.9, 0.9, 1.3, 4.0])
+with ctrl1:
+    if st.button("▶ 再生", use_container_width=True):
+        st.session_state.is_playing = True
+with ctrl2:
+    if st.button("⏸ 停止", use_container_width=True):
+        st.session_state.is_playing = False
+with ctrl3:
+    if st.button("⏮ 先頭へ", use_container_width=True):
+        st.session_state.is_playing = False
+        st.session_state.curr_idx = 0
+with ctrl4:
+    play_step = st.select_slider("送り量", options=[4, 8, 15, 30], value=8, label_visibility="collapsed")
+with ctrl5:
+    slider_val = st.slider(
+        "共通位置スライダー（距離 m）",
+        0, len(grid_dist) - 1, st.session_state.curr_idx,
+        format="地点インデックス: %d", label_visibility="collapsed",
+    )
+    if not st.session_state.is_playing:
+        st.session_state.curr_idx = slider_val
+
+current_idx = st.session_state.curr_idx
 curr_d = grid_dist[current_idx]
 
-# ロス区間を先に計算してコースマップにハイライト表示する
 dt_arr = df_tgt["elapsed_time"].values - df_ref["elapsed_time"].values
 segments = extract_coaching_features(
-    grid_dist, v_ref_arr, v_tgt_arr, dt_arr, lat_offset, corner_defs=adjusted_corners
+    grid_dist, v_ref_arr, v_tgt_arr, dt_arr, corner_defs=active_corners
 )
 worst_seg = segments[0] if segments else None
 
-# --- 全幅コースマップ（最大サイズで表示） ---
-elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
+# --- 全幅コースマップ ---
 fig_map = plot_track_map_with_corners(
-    x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
-    grid_dist, accel_state_ref, current_idx, adjusted_corners,
+    x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr,
+    grid_dist, accel_state_ref, current_idx, active_corners,
     worst_seg=worst_seg,
 )
 st.plotly_chart(fig_map, use_container_width=True)
 
-# --- マップ直下にHUDを横並び配置 ---
+# --- マップ直下の同期HUD ---
 hud_c1, hud_c2, hud_c3, hud_c4, hud_c5 = st.columns(5)
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
-    curr_d, grid_dist, v_ref_arr, v_tgt_arr, adjusted_corners
+    curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
 )
 delta_min = f"{c_min_tgt - c_min_ref:+.1f} km/h" if (pd.notna(c_min_ref) and pd.notna(c_min_tgt)) else None
 state_label = "加速中" if accel_state_ref[current_idx] == 1 else ("減速中" if accel_state_ref[current_idx] == -1 else "一定")
 dv_now = f"{v_tgt_arr[current_idx] - v_ref_arr[current_idx]:+.1f} km/h"
 
-hud_c1.metric("現在の区間", c_name)
+hud_c1.metric("現在の区間", f"{c_name} ({curr_d:.0f}m)")
 hud_c2.metric("ボトム速度 (基準)", f"{c_min_ref:.0f} km/h" if pd.notna(c_min_ref) else "-", delta=delta_min)
 hud_c3.metric(f"現在速度 ({state_label})", f"{v_ref_arr[current_idx]:.1f} km/h", delta=dv_now)
 hud_c4.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G" if "longitudinal_acc" in df_ref.columns else "-")
 hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "lateral_acc" in df_ref.columns else "-")
 
-# --- 下段マルチチャンネル ＆ AI ---
-tab1, tab2, tab3 = st.tabs(["📊 グラフ（多チャンネル同期）", "📐 走行ライン比較", "🤖 AIアドバイス＆ロス区間"])
+# --- 下段マルチチャンネル ＆ AI（走行ラインタブ削除済み）---
+tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
     channels_cfg = {
@@ -1031,10 +1004,6 @@ with tab1:
     st.plotly_chart(fig_full, use_container_width=True)
 
 with tab2:
-    fig_line = plot_line_comparison(lat_offset, grid_dist)
-    st.plotly_chart(fig_line, use_container_width=True)
-
-with tab3:
     straight_defs = track_info.get("straights", [])
     straight_ref = extract_straight_acceleration(df_ref, straight_defs)
     straight_tgt = extract_straight_acceleration(df_tgt, straight_defs)
@@ -1052,3 +1021,14 @@ with tab3:
         with st.spinner("解析中..."):
             advice = generate_driving_advice(segments, straight_ref, straight_tgt, selected_track, car_info)
             st.markdown(advice)
+
+# --- 同期再生ループ ---
+if st.session_state.is_playing:
+    next_idx = st.session_state.curr_idx + play_step
+    if next_idx >= len(grid_dist):
+        st.session_state.curr_idx = 0
+        st.session_state.is_playing = False
+    else:
+        st.session_state.curr_idx = next_idx
+        time.sleep(0.20)
+        st.rerun()

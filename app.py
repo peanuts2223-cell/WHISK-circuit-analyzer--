@@ -303,7 +303,7 @@ def generate_demo_df() -> pd.DataFrame:
     return pd.concat(laps_data, ignore_index=True)
 
 # ==============================================================================
-# 2. 座標変換 & キャッシュ付きデータ準備（描画負荷を極限まで削減）
+# 2. 座標変換 & 共通距離グリッドへの線形補間（重ね描き・Delta-Tのズレ解消）
 # ==============================================================================
 def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
     lat = np.asarray(lat, dtype=float)
@@ -342,15 +342,37 @@ def prepare_comparison_data(_df, ref_sess, lap_ref_num, tgt_sess, lap_tgt_num, l
     df_ref = _df[(_df["session_name"] == ref_sess) & (_df["lap_number"] == lap_ref_num)].sort_values("distance_traveled").reset_index(drop=True)
     df_tgt = _df[(_df["session_name"] == tgt_sess) & (_df["lap_number"] == lap_tgt_num)].sort_values("distance_traveled").reset_index(drop=True)
 
-    n_pts = min(len(df_ref), len(df_tgt))
-    df_ref = df_ref.iloc[:n_pts].reset_index(drop=True)
-    df_tgt = df_tgt.iloc[:n_pts].reset_index(drop=True)
+    # 重複した距離を削除し、0mスタートに正規化する
+    d_ref = df_ref["distance_traveled"].values - df_ref["distance_traveled"].iloc[0]
+    d_tgt = df_tgt["distance_traveled"].values - df_tgt["distance_traveled"].iloc[0]
+    df_ref["d_norm"] = d_ref
+    df_tgt["d_norm"] = d_tgt
+    df_ref = df_ref.drop_duplicates(subset=["d_norm"]).sort_values("d_norm")
+    df_tgt = df_tgt.drop_duplicates(subset=["d_norm"]).sort_values("d_norm")
 
-    step = max(1, len(df_ref) // max_pts)
-    df_ref_ds = df_ref.iloc[::step].reset_index(drop=True)
-    df_tgt_ds = df_tgt.iloc[::step].reset_index(drop=True)
+    # 2つのラップに共通する距離範囲で、均等な共通グリッド（max_pts点）を作成
+    max_dist = float(min(df_ref["d_norm"].max(), df_tgt["d_norm"].max()))
+    grid_dist = np.linspace(0.0, max_dist, max_pts)
 
-    grid_dist = df_ref_ds["distance_traveled"].values
+    def interp_df(src_df, target_d):
+        src_d = src_df["d_norm"].values
+        out = {"distance_traveled": target_d}
+        for col in [
+            "elapsed_time", "speed_kmh", "rpm", "throttle",
+            "longitudinal_acc", "lateral_acc", "afr", "coolant_temp",
+            "latitude", "longitude",
+        ]:
+            if col in src_df.columns:
+                vals = pd.to_numeric(src_df[col], errors="coerce").interpolate(limit_direction="both").values
+                if col == "elapsed_time":
+                    # 時間もラップ開始(0秒)基準に揃える
+                    vals = vals - vals[0]
+                out[col] = np.interp(target_d, src_d, vals)
+        return pd.DataFrame(out)
+
+    df_ref_ds = interp_df(df_ref, grid_dist)
+    df_tgt_ds = interp_df(df_tgt, grid_dist)
+
     v_ref_arr = df_ref_ds["speed_kmh"].values
     v_tgt_arr = df_tgt_ds["speed_kmh"].values
 
@@ -452,7 +474,6 @@ def plot_track_map_with_corners(
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    # フレーム数を240に増やし、線形補間（transition）でカクつきを解消
     n_frames = 240
     frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
     frames = [
@@ -586,10 +607,8 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
             fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.20)", showlegend=False), row=idx, col=1)
             fig.add_hline(y=0, line_width=0.7, line_color="rgba(255,255,255,0.25)", row=idx, col=1)
 
-        # 表示中データ（Ref：実線）
         fig.add_trace(go.Scattergl(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name="表示中", showlegend=False), row=idx, col=1)
 
-        # 比較中データ（Target：赤点線）を重ね描き
         if ch.get("data2") is not None:
             y_data2 = np.asarray(ch["data2"], dtype=float)
             fig.add_trace(go.Scattergl(x=dist, y=y_data2, mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), name="比較中", showlegend=False), row=idx, col=1)
@@ -709,7 +728,8 @@ def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, lat_offset=None, 
     return top_segments
 
 def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, car_info):
-    api_key = os.environ.get("GEMINI_API_KEY")
+    # Streamlit Secrets と環境変数の両方から安全に取得する
+    api_key = st.secrets.get("GEMINI_API_KEY") if "GEMINI_API_KEY" in st.secrets else os.environ.get("GEMINI_API_KEY")
     if not HAS_GENAI:
         return "エラー: `google-genai` パッケージがインストールされていません。"
     if not api_key:
@@ -768,7 +788,6 @@ def sync_ref_from_sidebar():
 def sync_tgt_from_sidebar():
     st.session_state.tgt_id = st.session_state.sidebar_tgt
 
-# 一時保存フォルダの設定（リフレッシュ対策）
 CACHE_DIR = "cache_logs"
 os.makedirs(CACHE_DIR, exist_ok=True)
 CACHE_PATH = os.path.join(CACHE_DIR, "last_session.parquet")
@@ -787,7 +806,6 @@ uploaded_files = st.sidebar.file_uploader(
     key="log_uploader",
 )
 
-# 保存済みログを消去するボタン
 if os.path.exists(CACHE_PATH) or os.path.exists(CACHE_PKL_PATH):
     if st.sidebar.button("🗑 保存済みログを消去", use_container_width=True):
         if os.path.exists(CACHE_PATH):
@@ -861,7 +879,6 @@ if "tgt_id" not in st.session_state or st.session_state.tgt_id not in visible_id
 if "lap_marks" not in st.session_state:
     st.session_state.lap_marks = {}
 
-# selectbox 描画前であれば key への代入は安全に同期される
 st.session_state.sidebar_ref = st.session_state.ref_id
 st.session_state.sidebar_tgt = st.session_state.tgt_id
 

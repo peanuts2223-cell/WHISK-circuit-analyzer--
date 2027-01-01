@@ -320,7 +320,6 @@ def prepare_comparison_data(_df, ref_sess, lap_ref_num, tgt_sess, lap_tgt_num, l
     df_ref = df_ref.iloc[:n_pts].reset_index(drop=True)
     df_tgt = df_tgt.iloc[:n_pts].reset_index(drop=True)
 
-    # 動作を劇的に軽くするため最大600点にダウンサンプリング
     step = max(1, len(df_ref) // max_pts)
     df_ref_ds = df_ref.iloc[::step].reset_index(drop=True)
     df_tgt_ds = df_tgt.iloc[::step].reset_index(drop=True)
@@ -427,7 +426,6 @@ def plot_track_map_with_corners(
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    # フレーム数を最大60に抑えて通信・メモリを軽量化
     n_frames = 60
     frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
     frames = [
@@ -443,7 +441,6 @@ def plot_track_map_with_corners(
     ]
     fig.frames = frames
 
-    # 実時間ベース（通常再生1x）の1フレームあたりduration(ms)を計算
     if elapsed_time_ref is not None and len(elapsed_time_ref) > 1:
         total_lap_sec = float(np.nanmax(elapsed_time_ref) - np.nanmin(elapsed_time_ref))
         if total_lap_sec <= 0 or not np.isfinite(total_lap_sec):
@@ -730,8 +727,14 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（不要ラップ非表示ボタン ＋ 通常速度1x再生 ＋ 軽量化）
+# 5. メインUI（双方向同期 ＋ 不要ラップ非表示ボタン ＋ 通常速度1x再生 ＋ 軽量化）
 # ==============================================================================
+def sync_ref_from_sidebar():
+    st.session_state.ref_id = st.session_state.sidebar_ref
+
+def sync_tgt_from_sidebar():
+    st.session_state.tgt_id = st.session_state.sidebar_tgt
+
 st.sidebar.header("1. コース・ログ設定")
 selected_track = st.sidebar.selectbox("走行コース", list(TRACK_PRESETS.keys()))
 track_info = TRACK_PRESETS[selected_track]
@@ -766,14 +769,11 @@ if not all_valid_ids:
     st.error("有効なラップデータを抽出できませんでした。ログを確認してください。")
     st.stop()
 
-# セッション状態の初期化
 if "hidden_laps" not in st.session_state:
     st.session_state.hidden_laps = set()
 
-# 非表示にされていないラップのリスト
 visible_ids = [lid for lid in all_valid_ids if lid not in st.session_state.hidden_laps]
 if not visible_ids:
-    # 全部非表示にされた場合は強制リセット
     st.session_state.hidden_laps.clear()
     visible_ids = all_valid_ids
 
@@ -785,19 +785,23 @@ if "tgt_id" not in st.session_state or st.session_state.tgt_id not in visible_id
 if "lap_marks" not in st.session_state:
     st.session_state.lap_marks = {}
 
+# サイドバーのselect_box初期値も確実に有効値へ同期
+st.session_state.sidebar_ref = st.session_state.ref_id
+st.session_state.sidebar_tgt = st.session_state.tgt_id
+
 st.sidebar.header("2. セッション・ラップ比較選択")
 ref_id = st.sidebar.selectbox(
     "基準 / 表示中 (Ref)", visible_ids,
     index=visible_ids.index(st.session_state.ref_id),
     key="sidebar_ref",
+    on_change=sync_ref_from_sidebar,
 )
 tgt_id = st.sidebar.selectbox(
     "比較 (Target)", visible_ids,
     index=visible_ids.index(st.session_state.tgt_id),
     key="sidebar_tgt",
+    on_change=sync_tgt_from_sidebar,
 )
-st.session_state.ref_id = ref_id
-st.session_state.tgt_id = tgt_id
 
 ref_sess, ref_lap_str = ref_id.split(" | Lap ")
 tgt_sess, tgt_lap_str = tgt_id.split(" | Lap ")
@@ -848,6 +852,7 @@ with st.container(height=230):
             use_container_width=True,
         ):
             st.session_state.ref_id = lid
+            st.session_state.sidebar_ref = lid
             st.rerun()
 
         if b_col2.button(
@@ -857,6 +862,7 @@ with st.container(height=230):
             use_container_width=True,
         ):
             st.session_state.tgt_id = lid
+            st.session_state.sidebar_tgt = lid
             st.rerun()
 
         if b_col3.button("×", key=f"hide_{lid}", help="このラップを非表示", use_container_width=True):

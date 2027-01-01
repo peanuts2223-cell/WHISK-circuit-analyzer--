@@ -709,13 +709,21 @@ def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
 
 @st.cache_data(show_spinner=False)
 def compute_theoretical_best(_df, corner_defs, ref_sess, lap_ref_num):
-    """全ラップの区間最速をつなぎ合わせて理論ベストを算出する"""
+    """全ラップの区間最速をつなぎ合わせて理論ベストタイムと伸びしろを算出する"""
     if not corner_defs or _df is None or _df.empty:
         return None
 
     sectors = []
     groups = list(_df.groupby(["session_name", "lap_number"], sort=True))
     ref_sector_times = {}
+    ref_lap_total_sec = np.nan
+
+    # 表示中ラップ（Ref）のラップタイム全体を取得
+    for (sess, lap), d in groups:
+        if sess == ref_sess and int(lap) == int(lap_ref_num):
+            if "elapsed_time" in d.columns and d["elapsed_time"].notna().sum() > 2:
+                ref_lap_total_sec = float(d["elapsed_time"].max() - d["elapsed_time"].min())
+            break
 
     for name, d_s, d_e in corner_defs:
         best_t = np.inf
@@ -756,9 +764,13 @@ def compute_theoretical_best(_df, corner_defs, ref_sess, lap_ref_num):
             })
 
     total_gain = sum(s["伸びしろ(秒)"] for s in sectors if isinstance(s["伸びしろ(秒)"], float))
+    theo_best_sec = (ref_lap_total_sec - total_gain) if pd.notna(ref_lap_total_sec) else np.nan
+
     return {
         "sectors": sectors,
         "total_gain_sec": round(total_gain, 3),
+        "ref_lap_sec": ref_lap_total_sec,
+        "theo_best_sec": theo_best_sec,
     }
 
 def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, window_m=150, corner_defs=None):
@@ -914,7 +926,7 @@ def generate_corner_advice(corner_data, track_name, car_info):
     return response.text
 
 # ==============================================================================
-# 5. メインUI（S字3分割 ＋ 外側吹き出し ＋ 理論ベストAI ＋ タップ移動シークバー）
+# 5. メインUI（理論ベストタイム表示 ＋ S字3分割 ＋ 外側吹き出し ＋ タップ移動シークバー）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
@@ -1329,7 +1341,17 @@ with tab2:
         theo_data = compute_theoretical_best(df, active_corners, ref_sess, lap_ref_num)
         if theo_data and theo_data["sectors"]:
             st.subheader("🏆 理論ベスト（全ラップ最速つなぎ合わせ） vs 表示中ラップ")
-            st.info(f"各コーナーの最速区間をまとめた理論上の伸びしろ：**{theo_data['total_gain_sec']:.3f} 秒**")
+
+            tb1, tb2, tb3 = st.columns(3)
+            tb1.metric("表示中ラップタイム", format_lap_time(theo_data["ref_lap_sec"]))
+            tb2.metric(
+                "理論ベストタイム",
+                format_lap_time(theo_data["theo_best_sec"]),
+                delta=f"-{theo_data['total_gain_sec']:.3f} 秒",
+                delta_color="normal",
+            )
+            tb3.metric("各コーナー伸びしろ合計", f"{theo_data['total_gain_sec']:.3f} 秒")
+
             st.dataframe(pd.DataFrame(theo_data["sectors"]), hide_index=True, use_container_width=True)
             if st.button("Gemini AIアドバイスを生成（理論ベスト）", key="gen_ai_theo", type="primary"):
                 with st.spinner("理論ベストとのギャップを解析中..."):

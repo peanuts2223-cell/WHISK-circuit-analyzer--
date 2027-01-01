@@ -760,13 +760,19 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（エラー修正済み ＋ 1回読込 ＋ 双方向同期 ＋ 不要ラップ非表示 ＋ 滑らか再生）
+# 5. メインUI（リフレッシュ維持 ＋ 1回読込 ＋ 双方向同期 ＋ 不要ラップ非表示 ＋ 滑らか再生）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
 
 def sync_tgt_from_sidebar():
     st.session_state.tgt_id = st.session_state.sidebar_tgt
+
+# 一時保存フォルダの設定（リフレッシュ対策）
+CACHE_DIR = "cache_logs"
+os.makedirs(CACHE_DIR, exist_ok=True)
+CACHE_PATH = os.path.join(CACHE_DIR, "last_session.parquet")
+CACHE_PKL_PATH = CACHE_PATH + ".pkl"
 
 st.sidebar.header("1. コース・ログ設定")
 selected_track = st.sidebar.selectbox("走行コース", list(TRACK_PRESETS.keys()))
@@ -781,8 +787,20 @@ uploaded_files = st.sidebar.file_uploader(
     key="log_uploader",
 )
 
+# 保存済みログを消去するボタン
+if os.path.exists(CACHE_PATH) or os.path.exists(CACHE_PKL_PATH):
+    if st.sidebar.button("🗑 保存済みログを消去", use_container_width=True):
+        if os.path.exists(CACHE_PATH):
+            os.remove(CACHE_PATH)
+        if os.path.exists(CACHE_PKL_PATH):
+            os.remove(CACHE_PKL_PATH)
+        for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "last_upload_sig"]:
+            if k in st.session_state:
+                del st.session_state[k]
+        st.rerun()
+
 current_upload_sig = tuple((uf.name, uf.size) for uf in uploaded_files) if uploaded_files else ()
-if st.session_state.get("last_upload_sig") != current_upload_sig:
+if uploaded_files and st.session_state.get("last_upload_sig") != current_upload_sig:
     st.session_state.last_upload_sig = current_upload_sig
     for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks"]:
         if k in st.session_state:
@@ -791,7 +809,7 @@ if st.session_state.get("last_upload_sig") != current_upload_sig:
 df = None
 if uploaded_files:
     dfs = []
-    with st.spinner("アップロードされたログを解析しています..."):
+    with st.spinner("アップロードされたログを解析・保存しています..."):
         for uf in uploaded_files:
             parsed = read_uploaded_log(uf)
             if parsed is not None and not parsed.empty:
@@ -800,6 +818,20 @@ if uploaded_files:
                 dfs.append(parsed)
     if dfs:
         df = pd.concat(dfs, ignore_index=True)
+        try:
+            df.to_parquet(CACHE_PATH, index=False)
+        except Exception:
+            df.to_pickle(CACHE_PKL_PATH)
+elif os.path.exists(CACHE_PATH):
+    try:
+        df = pd.read_parquet(CACHE_PATH)
+    except Exception:
+        pass
+elif os.path.exists(CACHE_PKL_PATH):
+    try:
+        df = pd.read_pickle(CACHE_PKL_PATH)
+    except Exception:
+        pass
 elif use_demo:
     df = generate_demo_df()
 

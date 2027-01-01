@@ -385,86 +385,91 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ ＋ フルサイズメインマップ ＋ 多チャンネル）
+# 3. グラフ描画コンポーネント（航空写真ミニマップ＋メインマップ＋多チャンネル）
 # ==============================================================================
-def plot_mini_track_map(x_ref, y_ref, current_idx=0):
-    """スライドバーの位置と連動する小さなサーキットレイアウト"""
+def plot_mini_track_map_satellite(x_ref, y_ref, current_idx=0):
     fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=x_ref, y=y_ref, mode="lines",
-        line=dict(color="#555e70", width=3),
+    fig.add_trace(go.Scattermapbox(
+        mode="lines",
+        lon=x_ref, lat=y_ref,
+        line=dict(width=4, color="#38d39f"),
         hoverinfo="skip", showlegend=False,
     ))
-    fig.add_trace(go.Scatter(
-        x=[x_ref[0]], y=[y_ref[0]], mode="markers",
-        marker=dict(symbol="square", size=6, color="#f5c542"),
+    fig.add_trace(go.Scattermapbox(
+        mode="markers",
+        lon=[x_ref[0]], lat=[y_ref[0]],
+        marker=dict(size=10, symbol="square", color="#f5c542"),
         hoverinfo="skip", showlegend=False,
     ))
-    fig.add_trace(go.Scatter(
-        x=[float(x_ref[current_idx])], y=[float(y_ref[current_idx])], mode="markers",
-        marker=dict(size=10, color="#ff4b4b", line=dict(color="#ffffff", width=1.5)),
+    fig.add_trace(go.Scattermapbox(
+        mode="markers",
+        lon=[x_ref[current_idx]], lat=[y_ref[current_idx]],
+        marker=dict(size=14, color="#ff5c5c"),
         hoverinfo="skip", showlegend=False,
     ))
     fig.update_layout(
+        mapbox=dict(
+            style="open-street-map",
+            style="stamen-terrain",
+            style="carto-darkmatter",
+            center=dict(lon=np.mean(x_ref), lat=np.mean(y_ref)),
+            zoom=13,
+        ),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(visible=False),
-        yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
-        margin=dict(l=2, r=2, t=2, b=2),
-        height=95,
+        margin=dict(l=0, r=0, t=0, b=0),
+        height=180,
     )
     return fig
 
-def plot_track_map_with_corners(
-    x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
+def plot_track_map_satellite(
+    lat_ref, lon_ref, lat_tgt, lon_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
     current_idx=0, corner_defs=None, show_tgt_line=True, worst_seg=None
 ):
     fig = go.Figure()
-    color_map = {1: "#38d39f", -1: "#ff5c5c", 0: "#888888"}
 
-    # 1. ワースト1位のロス区間を太い紫線でハイライト
     if worst_seg is not None:
         w_mask = (dist >= worst_seg["start_m"]) & (dist <= worst_seg["end_m"])
         if np.any(w_mask):
-            fig.add_trace(go.Scattergl(
-                x=x_ref[w_mask], y=y_ref[w_mask], mode="lines",
-                line=dict(color="rgba(186, 104, 200, 0.75)", width=14),
+            fig.add_trace(go.Scattermapbox(
+                mode="lines",
+                lon=lon_ref[w_mask], lat=lat_ref[w_mask],
+                line=dict(color="rgba(186, 104, 200, 0.8)", width=12),
                 hoverinfo="skip", showlegend=False,
             ))
-            w_idxs = np.where(w_mask)[0]
-            mid_i = w_idxs[len(w_idxs) // 2]
-            fig.add_annotation(
-                x=float(x_ref[mid_i]), y=float(y_ref[mid_i]),
-                text=f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>",
-                showarrow=True, arrowhead=2, arrowcolor="#ce93d8", ax=0, ay=36,
-                bgcolor="rgba(74, 20, 140, 0.90)", bordercolor="#ce93d8", borderwidth=1,
-                font=dict(color="#ffffff", size=10), borderpad=3,
-            )
-
-    # 2. 加減速で色分けしたコース線（表示中：Ref）
-    colors = [color_map[int(s)] for s in accel_state]
-    fig.add_trace(go.Scattergl(
-        x=x_ref, y=y_ref, mode="markers",
-        marker=dict(color=colors, size=5),
-        hoverinfo="skip", showlegend=False,
-    ))
+            mid_i = int(np.where(w_mask)[0].size // 2)
+            fig.add_trace(go.Scattermapbox(
+                mode="text",
+                lon=[lon_ref[mid_i]], lat=[lat_ref[mid_i]],
+                text=[f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>"],
+                textfont=dict(color="#ce93d8", size=12),
+                hoverinfo="skip", showlegend=False,
+            ))
 
     if show_tgt_line:
-        fig.add_trace(go.Scattergl(
-            x=x_tgt, y=y_tgt, mode="lines",
-            line=dict(color="rgba(255,213,79,0.45)", width=1.5, dash="dot"),
+        fig.add_trace(go.Scattermapbox(
+            mode="lines",
+            lon=lon_tgt, lat=lat_tgt,
+            line=dict(color="rgba(255,213,79,0.5)", width=2, dash="dot"),
             hoverinfo="skip", showlegend=False,
         ))
 
-    fig.add_trace(go.Scattergl(
-        x=[x_ref[0]], y=[y_ref[0]], mode="markers+text",
-        marker=dict(symbol="square", size=10, color="#f5c542", line=dict(color="#111318", width=1)),
-        text=["S/F"], textposition="middle right",
-        textfont=dict(color="white", size=11, family="sans-serif"), showlegend=False,
+    fig.add_trace(go.Scattermapbox(
+        mode="lines",
+        lon=lon_ref, lat=lat_ref,
+        line=dict(color="#38d39f", width=4),
+        hoverinfo="skip", showlegend=False,
     ))
 
-    # 3. コーナーのボトムスピード（外側吹き出し配置）
-    cx, cy = float(np.mean(x_ref)), float(np.mean(y_ref))
+    fig.add_trace(go.Scattermapbox(
+        mode="markers+text",
+        lon=[lon_ref[0]], lat=[lat_ref[0]],
+        marker=dict(symbol="square", size=12, color="#f5c542"),
+        text=["<b>S/F</b>"], textposition="bottom right",
+        textfont=dict(color="white", size=12),
+        hoverinfo="skip", showlegend=False,
+    ))
+
     if corner_defs:
         for i, (name, d_start, d_end) in enumerate(corner_defs):
             mask = (dist >= d_start) & (dist <= d_end)
@@ -472,53 +477,36 @@ def plot_track_map_with_corners(
                 continue
             idxs = np.where(mask)[0]
             min_idx = idxs[int(np.argmin(speed_ref[idxs]))]
-            px, py = float(x_ref[min_idx]), float(y_ref[min_idx])
             v_min_ref = float(speed_ref[min_idx])
             v_min_tgt = float(np.min(speed_tgt[idxs]))
             dv = v_min_tgt - v_min_ref
-
             badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
-            label = f"<b>{name}</b><br>表<b>{v_min_ref:.0f}</b> / 比<b>{v_min_tgt:.0f}</b> ({dv:+.0f})"
+            label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f}kmh"
 
-            dx, dy = px - cx, py - cy
-            norm = np.hypot(dx, dy) if np.hypot(dx, dy) > 1e-6 else 1.0
-            dist_scale = 78 if (i % 2 == 0) else 108
-            ax = (dx / norm) * dist_scale
-            ay = -(dy / norm) * (dist_scale * 0.8)
-
-            fig.add_trace(go.Scattergl(
-                x=[px], y=[py], mode="markers",
-                marker=dict(size=7, color=badge_color, line=dict(color="#111318", width=1.5)),
+            fig.add_trace(go.Scattermapbox(
+                mode="markers+text",
+                lon=[lon_ref[min_idx]], lat=[lat_ref[min_idx]],
+                marker=dict(size=8, color=badge_color),
+                text=[label], textposition="top center",
+                textfont=dict(color=badge_color, size=11),
                 hoverinfo="skip", showlegend=False,
             ))
-            fig.add_annotation(
-                x=px, y=py,
-                text=label,
-                showarrow=True, arrowhead=2, arrowsize=0.8, arrowcolor=badge_color, arrowwidth=1.4,
-                ax=ax, ay=ay,
-                bgcolor="rgba(17, 19, 24, 0.94)", bordercolor=badge_color, borderwidth=1.2,
-                font=dict(color="#ffffff", size=9), borderpad=4, align="center",
-            )
 
-    # 4. 再生用の現在位置マーカー（フレーム更新対象）
-    curr_x, curr_y = float(x_ref[current_idx]), float(y_ref[current_idx])
-    fig.add_trace(go.Scatter(
-        x=[curr_x], y=[curr_y], mode="markers+text",
-        marker=dict(size=14, color="#ffffff", line=dict(color="#111111", width=2.5)),
+    fig.add_trace(go.Scattermapbox(
+        mode="markers+text",
+        lon=[lon_ref[current_idx]], lat=[lat_ref[current_idx]],
+        marker=dict(size=14, color="#ffffff"),
         text=[f"<b>{speed_ref[current_idx]:.0f} km/h</b>"],
-        textposition="top center", textfont=dict(color="#ffffff", size=12),
-        showlegend=False,
+        textposition="top center", textfont=dict(color="#ffffff", size=14),
+        hoverinfo="skip", showlegend=False,
     ))
     moving_trace_idx = len(fig.data) - 1
 
     n_frames = 240
-    frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
+    frame_indices = np.linspace(0, len(lon_ref) - 1, min(n_frames, len(lon_ref)), dtype=int).tolist()
     frames = [
         go.Frame(
-            data=[go.Scatter(
-                x=[float(x_ref[i])], y=[float(y_ref[i])],
-                text=[f"<b>{speed_ref[i]:.0f} km/h</b>"],
-            )],
+            data=[go.Scattermapbox(lon=[float(lon_ref[i])], lat=[float(lat_ref[i])], text=[f"<b>{speed_ref[i]:.0f} km/h</b>"])],
             traces=[moving_trace_idx],
             name=str(i),
         )
@@ -539,14 +527,17 @@ def plot_track_map_with_corners(
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
     fig.update_layout(
+        mapbox=dict(
+            style="open-street-map",
+            style="carto-darkmatter",
+            center=dict(lon=float(np.mean(lon_ref)), lat=float(np.mean(lat_ref))),
+            zoom=13,
+        ),
         template="plotly_dark",
         paper_bgcolor="#111318",
         plot_bgcolor="#111318",
-        xaxis=dict(visible=False),
-        yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
-        # 画面いっぱいに大きく表示するよう余白を縮小・高さを拡大
-        margin=dict(l=20, r=20, t=20, b=55),
-        height=850,
+        margin=dict(l=0, r=0, t=10, b=55),
+        height=750,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
             x=0.02, y=-0.01, bgcolor="#1f3b4d", bordercolor="#38d39f",
@@ -660,9 +651,6 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
     )
     return fig
 
-# ==============================================================================
-# 4. ストレート加速分析・ロス区間抽出・理論ベスト・各コーナー比較 & Gemini AIコーチ
-# ==============================================================================
 def find_nearest_corner_name(start_m, end_m, corner_defs):
     if not corner_defs:
         return "区間外"
@@ -953,9 +941,6 @@ def generate_corner_advice(corner_data, track_name, car_info):
     response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
     return response.text
 
-# ==============================================================================
-# 5. メインUI
-# ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
 
@@ -1092,6 +1077,12 @@ lap_tgt_num = int(tgt_lap_str)
     tgt_dist_offset=tgt_dist_offset,
 )
 
+lat_ref = lat0_ref = None
+lon_ref = lon0_ref = df_ref["longitude"].values
+lat_tgt = df_tgt["latitude"].values
+lon_tgt = df_tgt["longitude"].values
+lat_ref = df_ref["latitude"].values
+
 active_corners = [
     (name, d_s + corner_offset_m, d_e + corner_offset_m)
     for name, d_s, d_e in track_info["corners"]
@@ -1162,7 +1153,6 @@ if st.session_state.hidden_laps:
         st.session_state.hidden_laps.clear()
         st.rerun()
 
-# --- 距離管理 & シークバー + 連動ミニマップ（不要なボタンと下のスライダーは削除）---
 max_d_int = int(grid_dist[-1]) if len(grid_dist) > 0 else 100
 if "curr_dist_m" not in st.session_state:
     st.session_state.curr_dist_m = min(600, max_d_int)
@@ -1215,7 +1205,7 @@ with sb_col:
 
 with mm_col:
     st.plotly_chart(
-        plot_mini_track_map(x_ref, y_ref, current_idx),
+        plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx),
         use_container_width=True,
         config={"displayModeBar": False, "staticPlot": True},
     )
@@ -1241,16 +1231,14 @@ segments = extract_coaching_features(
 )
 worst_seg = segments[0] if segments else None
 
-# --- 全幅コースマップ（画面いっぱいに大きく表示）---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
-fig_map = plot_track_map_with_corners(
-    x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
+fig_map = plot_track_map_satellite(
+    lat_ref, lon_ref, lat_tgt, lon_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
     grid_dist, accel_state_ref, current_idx, active_corners,
     worst_seg=worst_seg,
 )
 st.plotly_chart(fig_map, use_container_width=True)
 
-# --- マップ直下の同期HUD（現在の区間を2段＆大きい文字で表示）---
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
     curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
 )
@@ -1275,7 +1263,6 @@ hud_c3.metric(f"現在速度 ({state_label})", f"{v_ref_arr[current_idx]:.1f} km
 hud_c4.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G" if "longitudinal_acc" in df_ref.columns else "-")
 hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "lateral_acc" in df_ref.columns else "-")
 
-# --- 下段マルチチャンネル ＆ AI（ボタン式切り替え・理論ベスト対応）---
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
@@ -1283,17 +1270,17 @@ with tab1:
         "speed_kmh": v_ref_arr,
         "speed_kmh_tgt": v_tgt_arr,
         "rpm": df_ref["rpm"].values if "rpm" in df_ref.columns else None,
-        "rpm_tgt": df_tgt["rpm"].values if "rpm" in df_tgt.columns else None,
+        "rpm_tgt": df_tgt["rpm"].values if "rpm_tgt" in df_tgt.columns else None,
         "throttle": df_ref["throttle"].values if "throttle" in df_ref.columns else None,
-        "throttle_tgt": df_tgt["throttle"].values if "throttle" in df_tgt.columns else None,
+        "throttle_tgt": df_tgt["throttle"].values if "throttle_tgt" in df_tgt.columns else None,
         "longitudinal_acc": df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None,
         "longitudinal_acc_tgt": df_tgt["longitudinal_acc"].values if "longitudinal_acc" in df_tgt.columns else None,
         "lateral_acc": df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None,
         "lateral_acc_tgt": df_tgt["lateral_acc"].values if "lateral_acc" in df_tgt.columns else None,
         "afr": df_ref["afr"].values if "afr" in df_ref.columns else None,
-        "afr_tgt": df_tgt["afr"].values if "afr" in df_tgt.columns else None,
+        "afr_tgt": df_tgt["afr"].values if "afr_tgt" in df_tgt.columns else None,
         "coolant_temp": df_ref["coolant_temp"].values if "coolant_temp" in df_ref.columns else None,
-        "coolant_temp_tgt": df_tgt["coolant_temp"].values if "coolant_temp" in df_tgt.columns else None,
+        "coolant_temp_tgt": df_tgt["coolant_temp"].values if "coolant_temp_tgt" in df_tgt.columns else None,
     }
     fig_full = plot_multichannel_telemetry(grid_dist, channels_cfg, current_idx, delta_t=dt_arr)
     st.plotly_chart(fig_full, use_container_width=True)

@@ -27,7 +27,6 @@ TRACK_PRESETS = {
         "lat0": 34.8433,
         "lon0": 136.5388,
         "default_car": "FF軽自動車 (N-ONE)",
-        # フルコース全長: 5,807m
         "corners": [
             ("1-2コーナー", 520, 960),
             ("S字(1つ目)", 1000, 1120),
@@ -53,7 +52,6 @@ TRACK_PRESETS = {
         "lat0": 35.3725,
         "lon0": 138.9220,
         "default_car": "スポーツカー (GR86/Civic)",
-        # レーシングコース全長: 4,563m
         "corners": [
             ("TGR(1コーナー)", 1020, 1300),
             ("コカ・コーラ", 1500, 1820),
@@ -72,7 +70,6 @@ TRACK_PRESETS = {
         "lat0": 36.1927,
         "lon0": 140.0963,
         "default_car": "FF軽自動車 (N-ONE)",
-        # TC2000全長: 2,045m
         "corners": [
             ("1コーナー", 260, 440),
             ("S字", 480, 660),
@@ -593,7 +590,6 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
 
     fig.add_vline(x=curr_d, line_width=1.4, line_color="rgba(255,255,255,0.85)")
 
-    # 最下段のX軸に YouTube のような横スライドバー（rangeslider）を追加
     last_row = len(channels)
     max_d = float(dist[-1]) if len(dist) > 0 else 1000.0
     view_span = min(1200.0, max_d)
@@ -670,7 +666,6 @@ def extract_straight_acceleration(df_lap: pd.DataFrame, straight_defs: list) -> 
     return results
 
 def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
-    """全コーナーについて基準 vs 比較の数値差を抽出する"""
     results = []
     if not corner_defs:
         return results
@@ -708,70 +703,85 @@ def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
     return results
 
 @st.cache_data(show_spinner=False)
-def compute_theoretical_best(_df, corner_defs, ref_sess, lap_ref_num):
-    """全ラップの区間最速をつなぎ合わせて理論ベストタイムと伸びしろを算出する"""
-    if not corner_defs or _df is None or _df.empty:
-        return None
+def compute_theoretical_best(
+    _df, corner_defs, ref_sess, lap_ref_num
+):
+  """全ラップの区間最速タイムを純粋に足し合わせた理論最速ラップを算出する"""
+  if not corner_defs or _df is None or _df.empty:
+    return None
 
-    sectors = []
-    groups = list(_df.groupby(["session_name", "lap_number"], sort=True))
-    ref_sector_times = {}
-    ref_lap_total_sec = np.nan
+  sectors = []
+  groups = list(_df.groupby(['session_name', 'lap_number'], sort=True))
+  ref_sector_times = {}
+  ref_lap_total_sec = np.nan
 
-    # 表示中ラップ（Ref）のラップタイム全体を取得
+  for (sess, lap), d in groups:
+    if sess == ref_sess and int(lap) == int(lap_ref_num):
+      if (
+          'elapsed_time' in d.columns
+          and d['elapsed_time'].notna().sum() > 2
+      ):
+        ref_lap_total_sec = float(
+            d['elapsed_time'].max() - d['elapsed_time'].min()
+        )
+      break
+
+  total_theo_best_sec = 0.0
+
+  for name, d_s, d_e in corner_defs:
+    best_t = np.inf
+    best_label = '-'
+    best_min_spd = np.nan
     for (sess, lap), d in groups:
-        if sess == ref_sess and int(lap) == int(lap_ref_num):
-            if "elapsed_time" in d.columns and d["elapsed_time"].notna().sum() > 2:
-                ref_lap_total_sec = float(d["elapsed_time"].max() - d["elapsed_time"].min())
-            break
+      if len(d) < 10 or 'elapsed_time' not in d.columns:
+        continue
+      d_sorted = d.sort_values('distance_traveled')
+      d_norm = (
+          d_sorted['distance_traveled'].values
+          - d_sorted['distance_traveled'].iloc[0]
+      )
+      mask = (d_norm >= d_s) & (d_norm <= d_e)
+      if np.sum(mask) < 3:
+        continue
+      t_vals = d_sorted['elapsed_time'].values[mask]
+      sec_t = float(t_vals[-1] - t_vals[0])
+      if sec_t <= 0 or not np.isfinite(sec_t):
+        continue
+      min_spd = float(np.min(d_sorted['speed_kmh'].values[mask]))
 
-    for name, d_s, d_e in corner_defs:
-        best_t = np.inf
-        best_label = "-"
-        best_min_spd = np.nan
-        for (sess, lap), d in groups:
-            if len(d) < 10 or "elapsed_time" not in d.columns:
-                continue
-            d_sorted = d.sort_values("distance_traveled")
-            d_norm = d_sorted["distance_traveled"].values - d_sorted["distance_traveled"].iloc[0]
-            mask = (d_norm >= d_s) & (d_norm <= d_e)
-            if np.sum(mask) < 3:
-                continue
-            t_vals = d_sorted["elapsed_time"].values[mask]
-            sec_t = float(t_vals[-1] - t_vals[0])
-            if sec_t <= 0 or not np.isfinite(sec_t):
-                continue
-            min_spd = float(np.min(d_sorted["speed_kmh"].values[mask]))
+      if sess == ref_sess and int(lap) == int(lap_ref_num):
+        ref_sector_times[name] = (sec_t, min_spd)
+      if sec_t < best_t:
+        best_t = sec_t
+        best_label = f'{sess} L{int(lap)}'
+        best_min_spd = min_spd
 
-            if sess == ref_sess and int(lap) == int(lap_ref_num):
-                ref_sector_times[name] = (sec_t, min_spd)
-            if sec_t < best_t:
-                best_t = sec_t
-                best_label = f"{sess} L{int(lap)}"
-                best_min_spd = min_spd
+    if np.isfinite(best_t):
+      total_theo_best_sec += best_t
+      ref_t, ref_spd = ref_sector_times.get(name, (np.nan, np.nan))
+      diff_t = ref_t - best_t if pd.notna(ref_t) else np.nan
+      sectors.append({
+          '区間': name,
+          '最速ラップ': best_label,
+          '理論ベスト(秒)': round(best_t, 3),
+          '表示中(秒)': round(ref_t, 3) if pd.notna(ref_t) else '-',
+          '伸びしろ(秒)': round(diff_t, 3) if pd.notna(diff_t) else '-',
+          '最速ボトム(km/h)': round(best_min_spd, 1),
+          '表示中ボトム(km/h)': round(ref_spd, 1) if pd.notna(ref_spd) else '-',
+      })
 
-        if np.isfinite(best_t):
-            ref_t, ref_spd = ref_sector_times.get(name, (np.nan, np.nan))
-            diff_t = ref_t - best_t if pd.notna(ref_t) else np.nan
-            sectors.append({
-                "区間": name,
-                "最速ラップ": best_label,
-                "理論ベスト(秒)": round(best_t, 3),
-                "表示中(秒)": round(ref_t, 3) if pd.notna(ref_t) else "-",
-                "伸びしろ(秒)": round(diff_t, 3) if pd.notna(diff_t) else "-",
-                "最速ボトム(km/h)": round(best_min_spd, 1),
-                "表示中ボトム(km/h)": round(ref_spd, 1) if pd.notna(ref_spd) else "-",
-            })
+  total_gain = (
+      (ref_lap_total_sec - total_theo_best_sec)
+      if pd.notna(ref_lap_total_sec)
+      else np.nan
+  )
 
-    total_gain = sum(s["伸びしろ(秒)"] for s in sectors if isinstance(s["伸びしろ(秒)"], float))
-    theo_best_sec = (ref_lap_total_sec - total_gain) if pd.notna(ref_lap_total_sec) else np.nan
-
-    return {
-        "sectors": sectors,
-        "total_gain_sec": round(total_gain, 3),
-        "ref_lap_sec": ref_lap_total_sec,
-        "theo_best_sec": theo_best_sec,
-    }
+  return {
+      'sectors': sectors,
+      'total_gain_sec': round(total_gain, 3) if pd.notna(total_gain) else 0.0,
+      'ref_lap_sec': ref_lap_total_sec,
+      'theo_best_sec': total_theo_best_sec,
+  }
 
 def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, window_m=150, corner_defs=None):
     if len(grid_dist) < 5:
@@ -866,7 +876,6 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 def generate_theoretical_best_advice(theo_data, track_name, car_info):
-    """理論ベストとのギャップからアドバイスを生成"""
     api_key = st.secrets.get("GEMINI_API_KEY") if "GEMINI_API_KEY" in st.secrets else os.environ.get("GEMINI_API_KEY")
     if not HAS_GENAI:
         return "エラー: `google-genai` パッケージがインストールされていません。"
@@ -897,7 +906,6 @@ def generate_theoretical_best_advice(theo_data, track_name, car_info):
     return response.text
 
 def generate_corner_advice(corner_data, track_name, car_info):
-    """選択した1コーナー専用のGemini AIアドバイスを生成"""
     api_key = st.secrets.get("GEMINI_API_KEY") if "GEMINI_API_KEY" in st.secrets else os.environ.get("GEMINI_API_KEY")
     if not HAS_GENAI:
         return "エラー: `google-genai` パッケージがインストールされていません。"
@@ -1278,9 +1286,9 @@ with tab1:
         "speed_kmh": v_ref_arr,
         "speed_kmh_tgt": v_tgt_arr,
         "rpm": df_ref["rpm"].values if "rpm" in df_ref.columns else None,
-        "rpm_tgt": df_tgt["rpm"].values if "rpm" in df_tgt.columns else None,
+        "rpm_tgt": df_tgt["rpm"].values if "rpm_tgt" in df_tgt.columns else None,
         "throttle": df_ref["throttle"].values if "throttle" in df_ref.columns else None,
-        "throttle_tgt": df_tgt["throttle"].values if "throttle" in df_tgt.columns else None,
+        "throttle_tgt": df_tgt["throttle"].values if "throttle_tgt" in df_tgt.columns else None,
         "longitudinal_acc": df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None,
         "longitudinal_acc_tgt": df_tgt["longitudinal_acc"].values if "longitudinal_acc" in df_tgt.columns else None,
         "lateral_acc": df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None,
@@ -1299,7 +1307,6 @@ with tab2:
     straight_tgt = extract_straight_acceleration(df_tgt, straight_defs)
     corner_comps = extract_corner_comparisons(grid_dist, v_ref_arr, v_tgt_arr, dt_arr, active_corners)
 
-    # ボタン式切り替え用の状態管理（理論ベストを追加）
     mode_options = ["全体・ロス上位3", "理論ベスト"] + [c["corner"] for c in corner_comps]
     if "ai_target_mode" not in st.session_state or st.session_state.ai_target_mode not in mode_options:
         st.session_state.ai_target_mode = "全体・ロス上位3"

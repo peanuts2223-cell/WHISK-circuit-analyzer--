@@ -1,5 +1,6 @@
 import io
 import os
+import time
 import zipfile
 import numpy as np
 import pandas as pd
@@ -26,7 +27,7 @@ TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
         "lat0": 34.8433,
         "lon0": 136.5388,
-        "default_car": "スポーツカー (GR86/Civic)",
+        "default_car": "FF軽自動車 (N-ONE)",
         "corners": [
             ("1-2コーナー", 600, 1050),
             ("S字(2つ目)", 1150, 1450),
@@ -84,7 +85,6 @@ TRACK_PRESETS = {
     },
 }
 
-# 読み込み対象の列（ポイント4：不要な列を読み込まない）
 TARGET_COLS = [
     "timestamp", "lap_number", "elapsed_time", "distance_traveled",
     "latitude", "longitude", "speed", "lateral_acc", "longitudinal_acc",
@@ -92,7 +92,7 @@ TARGET_COLS = [
 ]
 
 # ==============================================================================
-# 1. rc_loader & lap_summary: キャッシュ・列絞り込み・float32最適化
+# 1. rc_loader & lap_summary: セッション管理・列絞り込み・float32最適化
 # ==============================================================================
 def format_lap_time(sec: float) -> str:
     if pd.isna(sec) or sec <= 0:
@@ -112,7 +112,6 @@ def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
             header_idx = i
             break
 
-    # 必要な列だけを読み込むフィルタ関数（列名揺れ・バックスラッシュ対策付き）
     target_set = set(TARGET_COLS)
     def col_filter(col_name: str) -> bool:
         return col_name.replace("\\_", "_").strip() in target_set
@@ -125,7 +124,6 @@ def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
 
     df.columns = [c.replace("\\_", "_").strip() for c in df.columns]
 
-    # メモリ節約のため float32 にキャスト（緯度経度・時間は精度維持のため float64）
     float64_cols = {"timestamp", "elapsed_time", "latitude", "longitude"}
     for col in TARGET_COLS:
         if col in df.columns:
@@ -171,11 +169,14 @@ def read_uploaded_log(uploaded_file) -> pd.DataFrame | None:
     else:
         return load_racechrono_v3_csv(raw)
 
-def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[int], int]:
+def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], str]:
     rows = []
-    laps = sorted(df["lap_number"].dropna().unique())
-    for lap in laps:
-        d = df[df["lap_number"] == lap].sort_values("distance_traveled")
+    if "session_name" not in df.columns:
+        df["session_name"] = "Session1"
+
+    groups = df.groupby(["session_name", "lap_number"], sort=True)
+    for (sess, lap), d in groups:
+        d = d.sort_values("distance_traveled")
         if len(d) < 5:
             continue
         t_col = "elapsed_time" if "elapsed_time" in d.columns else None
@@ -185,7 +186,10 @@ def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[int], int]:
             lap_sec = np.nan
         max_spd = float(d["speed_kmh"].max()) if "speed_kmh" in d.columns else np.nan
         dist_m = float(d["distance_traveled"].max() - d["distance_traveled"].min()) if "distance_traveled" in d.columns else np.nan
+        lap_id = f"{sess} | Lap {int(lap)}"
         rows.append({
+            "lap_id": lap_id,
+            "セッション": sess,
             "lap_number": int(lap),
             "lap_sec": lap_sec,
             "max_speed": max_spd,
@@ -194,7 +198,7 @@ def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[int], int]:
 
     summary = pd.DataFrame(rows)
     if summary.empty:
-        return pd.DataFrame(), [], 0
+        return pd.DataFrame(), [], ""
 
     valid_secs = summary["lap_sec"].dropna()
     best_sec = valid_secs.min() if not valid_secs.empty else np.nan
@@ -204,9 +208,7 @@ def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[int], int]:
         if pd.isna(row["lap_sec"]):
             return ""
         if pd.notna(med_sec) and row["lap_sec"] > med_sec * 1.15:
-            if row["lap_number"] == summary["lap_number"].max():
-                return "IN"
-            return "PIT"
+            return "PIT/OUT"
         if row["lap_sec"] == best_sec:
             return "BEST"
         return ""
@@ -218,12 +220,10 @@ def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[int], int]:
         lambda x: f"+{x - best_sec:.3f}" if (pd.notna(x) and pd.notna(best_sec) and x > best_sec) else ("基準" if x == best_sec else "-")
     )
     summary["最高速"] = summary["max_speed"].apply(lambda x: f"{x:.0f}" if pd.notna(x) else "-")
-    valid_laps = summary["Lap"].tolist()
-    if not valid_secs.empty:
-        best_lap = int(summary.loc[valid_secs.idxmin(), "Lap"])
-    else:
-        best_lap = valid_laps[0]
-    return summary, valid_laps, best_lap
+
+    valid_ids = summary["lap_id"].tolist()
+    best_id = summary.loc[valid_secs.idxmin(), "lap_id"] if not valid_secs.empty else valid_ids[0]
+    return summary, valid_ids, best_id
 
 def generate_demo_df() -> pd.DataFrame:
     n = 1000
@@ -238,14 +238,14 @@ def generate_demo_df() -> pd.DataFrame:
 
     laps_data = []
     lap_configs = [
-        (1, -25.0, 0.0),
-        (2, -12.0, 0.0),
-        (3, -3.5, 1.5),
-        (4, -0.8, 0.6),
-        (5, -1.2, -0.8),
-        (6, 0.0, 0.0),
+        ("AMセッション", 1, -18.0, 0.0),
+        ("AMセッション", 2, -6.0, 1.2),
+        ("AMセッション", 3, -1.5, 0.5),
+        ("PMセッション", 1, -8.0, -0.6),
+        ("PMセッション", 2, -2.0, -0.8),
+        ("PMセッション", 3, 0.0, 0.0),
     ]
-    for lap_num, spd_bias, offset_amp in lap_configs:
+    for sess, lap_num, spd_bias, offset_amp in lap_configs:
         speed = np.maximum(55, 130 + 42 * np.sin(dist / 280) + 22 * np.cos(dist / 130) + spd_bias)
         rpm = speed * 35.0 + np.random.normal(0, 200, n)
         coolant = 85.0 + 5.0 * np.exp(-dist / 2000)
@@ -260,6 +260,7 @@ def generate_demo_df() -> pd.DataFrame:
         lon_g = np.gradient(speed / 3.6) / np.maximum(np.gradient(t), 1e-4) / 9.80665
         lat_g = 0.95 * np.sin(3 * theta) + 0.35 * np.cos(5 * theta)
         laps_data.append(pd.DataFrame({
+            "session_name": sess,
             "lap_number": np.full(n, lap_num, dtype="int32"),
             "elapsed_time": t,
             "distance_traveled": dist.astype("float32"),
@@ -303,37 +304,48 @@ def compute_spatial_alignment(d_ref, d_tgt, lat0, lon0):
     lat_offset = (x_tgt - x_ref) * nx + (y_tgt - y_ref) * ny
     return lat_offset, x_ref, y_ref, x_tgt, y_tgt
 
-def classify_accel_state(speed_kmh, accel_th=0.12, decel_th=-0.12):
+def classify_accel_state(speed_kmh):
     state = np.zeros(len(speed_kmh), dtype=int)
     state[speed_kmh >= 120] = 1
     state[speed_kmh <= 80] = -1
     return state
 
-def get_current_corner_info(curr_d, dist, speed, corner_defs):
+def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     for name, d_start, d_end in corner_defs:
         if d_start <= curr_d <= d_end:
             mask = (dist >= d_start) & (dist <= d_end)
-            seg_spd = speed[mask]
-            entry_spd = float(seg_spd[0]) if len(seg_spd) > 0 else np.nan
-            min_spd = float(np.min(seg_spd)) if len(seg_spd) > 0 else np.nan
-            exit_spd = float(seg_spd[-1]) if len(seg_spd) > 0 else np.nan
-            return name, entry_spd, min_spd, exit_spd
-    return "ストレート / 区間外", np.nan, np.nan, np.nan
+            seg_ref = speed_ref[mask]
+            seg_tgt = speed_tgt[mask]
+            entry_spd = float(seg_ref[0]) if len(seg_ref) > 0 else np.nan
+            min_ref = float(np.min(seg_ref)) if len(seg_ref) > 0 else np.nan
+            min_tgt = float(np.min(seg_tgt)) if len(seg_tgt) > 0 else np.nan
+            exit_spd = float(seg_ref[-1]) if len(seg_ref) > 0 else np.nan
+            return name, entry_spd, min_ref, min_tgt, exit_spd
+    return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ポイント3：go.Scattergl でWebGL高速化）
+# 3. グラフ描画コンポーネント（WebGL高速化 ＋ ボトムスピード差マップ表示）
 # ==============================================================================
-def plot_track_map_with_corners(x_ref, y_ref, x_tgt, y_tgt, speed, dist, accel_state, current_idx=0, corner_defs=None):
+def plot_track_map_with_corners(
+    x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, dist, accel_state,
+    current_idx=0, corner_defs=None, show_tgt_line=True
+):
     fig = go.Figure()
     color_map = {1: "#38d39f", -1: "#ff5c5c", 0: "#888888"}
 
-    # WebGL版 Scattergl で一括描画
     colors = [color_map[int(s)] for s in accel_state]
     fig.add_trace(go.Scattergl(
         x=x_ref, y=y_ref, mode="markers",
         marker=dict(color=colors, size=4),
-        hoverinfo="skip", showlegend=False,
+        name="基準ラップ(Ref)", hoverinfo="skip", showlegend=False,
     ))
+
+    if show_tgt_line:
+        fig.add_trace(go.Scattergl(
+            x=x_tgt, y=y_tgt, mode="lines",
+            line=dict(color="rgba(255,213,79,0.55)", width=1.5, dash="dot"),
+            name="比較ラップ(Target)", hoverinfo="skip", showlegend=False,
+        ))
 
     fig.add_trace(go.Scattergl(
         x=[x_ref[0]], y=[y_ref[0]], mode="markers+text",
@@ -342,46 +354,58 @@ def plot_track_map_with_corners(x_ref, y_ref, x_tgt, y_tgt, speed, dist, accel_s
         textfont=dict(color="white", size=11), showlegend=False,
     ))
 
+    # 再生カーソル（基準ラップ＆比較ラップ）
     if current_idx < len(x_ref):
-        curr_x, curr_y, curr_v = x_ref[current_idx], y_ref[current_idx], speed[current_idx]
+        curr_x, curr_y, curr_v = x_ref[current_idx], y_ref[current_idx], speed_ref[current_idx]
+        curr_v_tgt = speed_tgt[current_idx] if current_idx < len(speed_tgt) else np.nan
         fig.add_trace(go.Scattergl(
             x=[curr_x], y=[curr_y], mode="markers",
-            marker=dict(size=12, color="white", line=dict(color="#111111", width=2)),
+            marker=dict(size=13, color="#ffffff", line=dict(color="#111111", width=2)),
             showlegend=False,
         ))
+        diff_txt = f" (比 {curr_v_tgt - curr_v:+.0f})" if pd.notna(curr_v_tgt) else ""
         fig.add_annotation(
-            x=curr_x, y=curr_y, text=f"<b>{curr_v:.0f} km/h</b>",
-            showarrow=True, arrowhead=0, ax=0, ay=-24,
+            x=curr_x, y=curr_y, text=f"<b>{curr_v:.0f} km/h{diff_txt}</b>",
+            showarrow=True, arrowhead=0, ax=0, ay=-26,
             bgcolor="white", font=dict(color="#111111", size=11), borderpad=3,
         )
 
+    # コーナーごとのボトムスピードをマップ表示（Ref と Target 比較）
     if corner_defs:
         for name, d_start, d_end in corner_defs:
             mask = (dist >= d_start) & (dist <= d_end)
             if not np.any(mask):
                 continue
             idxs = np.where(mask)[0]
-            min_idx = idxs[int(np.argmin(speed[idxs]))]
+            min_idx = idxs[int(np.argmin(speed_ref[idxs]))]
+            v_min_ref = float(speed_ref[min_idx])
+            v_min_tgt = float(np.min(speed_tgt[idxs]))
+            dv = v_min_tgt - v_min_ref
+
+            badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
+            label = f"{name}<br><b>{v_min_ref:.0f}</b> (比{v_min_tgt:.0f} / {dv:+.0f})"
+
             fig.add_annotation(
-                x=x_ref[min_idx], y=y_ref[min_idx], text=f"{name} <b>{speed[min_idx]:.0f}</b>",
-                showarrow=True, arrowhead=0, arrowcolor="#f5c542", arrowwidth=1, ax=18, ay=-16,
-                bgcolor="rgba(25,25,30,0.85)", bordercolor="#f5c542", borderwidth=1,
+                x=x_ref[min_idx], y=y_ref[min_idx], text=label,
+                showarrow=True, arrowhead=0, arrowcolor=badge_color, arrowwidth=1.2,
+                ax=22, ay=-18,
+                bgcolor="rgba(20,22,28,0.88)", bordercolor=badge_color, borderwidth=1,
                 font=dict(color="white", size=9), borderpad=2,
             )
 
     fig.update_layout(
         template="plotly_dark", paper_bgcolor="#111318", plot_bgcolor="#111318",
         xaxis=dict(visible=False), yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
-        margin=dict(l=5, r=5, t=5, b=5), height=360,
+        margin=dict(l=5, r=5, t=5, b=5), height=420,
     )
     return fig
 
 def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None):
     channels = [
-        {"name": "速度", "data": channels_cfg.get("speed_kmh"), "color": "#4fc3f7", "unit": "km/h", "data2": channels_cfg.get("speed_kmh_tgt")},
+        {"name": "速度 (青:基準 / 赤点線:比較)", "data": channels_cfg.get("speed_kmh"), "color": "#4fc3f7", "unit": "km/h", "data2": channels_cfg.get("speed_kmh_tgt")},
     ]
     if delta_t is not None:
-        channels.append({"name": "Delta-T", "data": delta_t, "color": "#ffd54f", "unit": "s"})
+        channels.append({"name": "Delta-T (比較 - 基準)", "data": delta_t, "color": "#ffd54f", "unit": "s"})
     if "rpm" in channels_cfg and channels_cfg["rpm"] is not None:
         channels.append({"name": "エンジン回転数", "data": channels_cfg["rpm"], "color": "#ffb74d", "unit": "rpm"})
     if "throttle" in channels_cfg and channels_cfg["throttle"] is not None:
@@ -572,26 +596,26 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（横長タイムテーブル＋フルレイアウト）
+# 5. メインUI（セッション比較 ＋ 再生ボタン ＋ マップボトムスピード比較）
 # ==============================================================================
 st.sidebar.header("1. コース・ログ設定")
 selected_track = st.sidebar.selectbox("走行コース", list(TRACK_PRESETS.keys()))
 track_info = TRACK_PRESETS[selected_track]
 car_info = st.sidebar.text_input("車両情報", value=track_info["default_car"])
 use_demo = st.sidebar.checkbox("デモデータで動かす", value=True)
+
 uploaded_files = st.sidebar.file_uploader(
-    "RaceChronoの .csv / .rcz", type=["csv", "rcz"], accept_multiple_files=True
+    "複数セッション読込可 (.csv / .rcz)", type=["csv", "rcz"], accept_multiple_files=True
 )
 
 df = None
 if uploaded_files:
     dfs = []
-    for i, uf in enumerate(uploaded_files):
+    for uf in uploaded_files:
         parsed = read_uploaded_log(uf)
         if parsed is not None:
-            parsed["_source"] = uf.name
-            if len(uploaded_files) > 1 and parsed["lap_number"].nunique() == 1:
-                parsed["lap_number"] = i + 1
+            session_label = os.path.splitext(uf.name)[0]
+            parsed["session_name"] = session_label
             dfs.append(parsed)
     if dfs:
         df = pd.concat(dfs, ignore_index=True)
@@ -599,84 +623,119 @@ elif use_demo:
     df = generate_demo_df()
 
 if df is None:
-    st.info("左のサイドバーからファイルを選択してください。")
+    st.info("左のサイドバーからCSV/RCZファイルを選択してください。")
     st.stop()
 
-lap_summary, valid_laps, best_lap = build_lap_summary(df)
+lap_summary, valid_ids, best_id = build_lap_summary(df)
 
-if not valid_laps:
+if not valid_ids:
     st.error("有効なラップデータを抽出できませんでした。ログを確認してください。")
     st.stop()
 
-default_ref_idx = valid_laps.index(best_lap) if best_lap in valid_laps else 0
-default_tgt_idx = min(len(valid_laps) - 1, max(0, default_ref_idx - 1))
+# セッション単位・ラップ単位で基準と比較を選択
+default_ref_idx = valid_ids.index(best_id) if best_id in valid_ids else 0
+default_tgt_idx = 0 if default_ref_idx != 0 else min(1, len(valid_ids) - 1)
 
-st.sidebar.header("2. 比較ラップ選択")
-lap_ref = st.sidebar.selectbox("基準ラップ (Ref)", valid_laps, index=default_ref_idx)
-lap_tgt = st.sidebar.selectbox("比較ラップ (Target)", valid_laps, index=default_tgt_idx)
+st.sidebar.header("2. セッション・ラップ比較選択")
+ref_id = st.sidebar.selectbox("基準 (Ref)", valid_ids, index=default_ref_idx)
+tgt_id = st.sidebar.selectbox("比較 (Target)", valid_ids, index=default_tgt_idx)
 
-df_ref = df[df["lap_number"] == lap_ref].sort_values("distance_traveled").reset_index(drop=True)
-df_tgt = df[df["lap_number"] == lap_tgt].sort_values("distance_traveled").reset_index(drop=True)
+ref_sess, ref_lap_str = ref_id.split(" | Lap ")
+tgt_sess, tgt_lap_str = tgt_id.split(" | Lap ")
+lap_ref_num = int(ref_lap_str)
+lap_tgt_num = int(tgt_lap_str)
+
+df_ref = df[(df["session_name"] == ref_sess) & (df["lap_number"] == lap_ref_num)].sort_values("distance_traveled").reset_index(drop=True)
+df_tgt = df[(df["session_name"] == tgt_sess) & (df["lap_number"] == lap_tgt_num)].sort_values("distance_traveled").reset_index(drop=True)
 
 n_pts = min(len(df_ref), len(df_tgt))
 df_ref = df_ref.iloc[:n_pts].reset_index(drop=True)
 df_tgt = df_tgt.iloc[:n_pts].reset_index(drop=True)
 
 grid_dist = df_ref["distance_traveled"].values
+v_ref_arr = df_ref["speed_kmh"].values
+v_tgt_arr = df_tgt["speed_kmh"].values
 
 lat_offset, x_ref, y_ref, x_tgt, y_tgt = compute_spatial_alignment(
     df_ref, df_tgt, track_info["lat0"], track_info["lon0"]
 )
-
-accel_state_ref = classify_accel_state(df_ref["speed_kmh"].values)
+accel_state_ref = classify_accel_state(v_ref_arr)
 
 # --- タイトル & 横長タイムテーブル ---
 st.title(f"🏁 {selected_track}")
 
-st.caption("📋 ラップ一覧（自動判定）")
+st.caption("📋 セッション・ラップ一覧（自動判定）")
 st.dataframe(
-    lap_summary[["Lap", "状態", "タイム", "ベスト差", "最高速"]],
+    lap_summary[["セッション", "Lap", "状態", "タイム", "ベスト差", "最高速"]],
     hide_index=True,
     use_container_width=True,
     height=180,
 )
 
+# --- 再生コントロール ---
 if "curr_idx" not in st.session_state:
-    st.session_state.curr_idx = min(300, len(grid_dist) - 1)
+    st.session_state.curr_idx = 0
+if "is_playing" not in st.session_state:
+    st.session_state.is_playing = False
 
-current_idx = st.slider(
-    "再生位置（距離 m）", 0, len(grid_dist) - 1, st.session_state.curr_idx,
-    format="地点インデックス: %d"
-)
-st.session_state.curr_idx = current_idx
-curr_d = grid_dist[current_idx]
+# ラップ変更時に範囲外なら戻す
+if st.session_state.curr_idx >= len(grid_dist):
+    st.session_state.curr_idx = 0
 
-# --- 3カラム HUD（マップ ＋ コーナー情報 ＋ 現在地HUD）---
-col_map, col_corner, col_hud = st.columns([2.5, 1.0, 1.0])
+ctrl1, ctrl2, ctrl3, ctrl4, ctrl5 = st.columns([0.9, 0.9, 0.9, 1.5, 4.0])
+with ctrl1:
+    if st.button("▶ 再生", use_container_width=True):
+        st.session_state.is_playing = True
+with ctrl2:
+    if st.button("⏸ 停止", use_container_width=True):
+        st.session_state.is_playing = False
+with ctrl3:
+    if st.button("⏮ 先頭へ", use_container_width=True):
+        st.session_state.is_playing = False
+        st.session_state.curr_idx = 0
+with ctrl4:
+    play_step = st.select_slider("速度", options=[5, 10, 20, 40], value=10, label_visibility="collapsed")
+with ctrl5:
+    current_idx = st.slider(
+        "再生位置", 0, len(grid_dist) - 1, st.session_state.curr_idx,
+        format="地点インデックス: %d", label_visibility="collapsed"
+    )
+    if not st.session_state.is_playing:
+        st.session_state.curr_idx = current_idx
+
+curr_d = grid_dist[st.session_state.curr_idx]
+
+# --- 3カラム HUD（マップ ＋ コーナー比較 ＋ 現在地HUD）---
+col_map, col_corner, col_hud = st.columns([2.6, 1.1, 1.0])
 
 with col_map:
-    v_ref_arr = df_ref["speed_kmh"].values
     fig_map = plot_track_map_with_corners(
-        x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, grid_dist, accel_state_ref, current_idx, track_info["corners"]
+        x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr,
+        grid_dist, accel_state_ref, st.session_state.curr_idx, track_info["corners"]
     )
     st.plotly_chart(fig_map, use_container_width=True)
 
 with col_corner:
-    c_name, c_entry, c_min, c_exit = get_current_corner_info(curr_d, grid_dist, v_ref_arr, track_info["corners"])
-    st.caption("コーナー情報")
+    c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
+        curr_d, grid_dist, v_ref_arr, v_tgt_arr, track_info["corners"]
+    )
+    st.caption("コーナー情報（基準 vs 比較）")
     st.markdown(f"**{c_name}**")
-    st.metric("進入速度", f"{c_entry:.0f} km/h" if pd.notna(c_entry) else "-")
-    st.metric("ボトム速度", f"{c_min:.0f} km/h" if pd.notna(c_min) else "-")
-    st.metric("脱出速度", f"{c_exit:.0f} km/h" if pd.notna(c_exit) else "-")
+    st.metric("進入速度 (基準)", f"{c_entry:.0f} km/h" if pd.notna(c_entry) else "-")
+    delta_min = f"{c_min_tgt - c_min_ref:+.1f} km/h" if (pd.notna(c_min_ref) and pd.notna(c_min_tgt)) else None
+    st.metric("ボトム速度 (基準)", f"{c_min_ref:.0f} km/h" if pd.notna(c_min_ref) else "-", delta=delta_min)
+    st.metric("脱出速度 (基準)", f"{c_exit:.0f} km/h" if pd.notna(c_exit) else "-")
 
 with col_hud:
-    state_label = "加速中" if accel_state_ref[current_idx] == 1 else ("減速中" if accel_state_ref[current_idx] == -1 else "一定")
-    st.caption(f"Lap {lap_ref} / {curr_d:.0f} m")
-    st.metric(state_label, f"{v_ref_arr[current_idx]:.1f} km/h")
+    idx_now = st.session_state.curr_idx
+    state_label = "加速中" if accel_state_ref[idx_now] == 1 else ("減速中" if accel_state_ref[idx_now] == -1 else "一定")
+    st.caption(f"{ref_sess} L{lap_ref_num} / {curr_d:.0f} m")
+    dv_now = f"{v_tgt_arr[idx_now] - v_ref_arr[idx_now]:+.1f} km/h"
+    st.metric(state_label, f"{v_ref_arr[idx_now]:.1f} km/h", delta=dv_now)
     if "longitudinal_acc" in df_ref.columns:
-        st.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G")
+        st.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[idx_now]:+.2f} G")
     if "lateral_acc" in df_ref.columns:
-        st.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G")
+        st.metric("横G", f"{df_ref['lateral_acc'].iloc[idx_now]:+.2f} G")
 
 # --- 下段マルチチャンネル ＆ AI ---
 tab1, tab2, tab3 = st.tabs(["📊 グラフ（多チャンネル同期）", "📐 走行ライン比較", "🤖 AIアドバイス＆ロス区間"])
@@ -684,8 +743,8 @@ tab1, tab2, tab3 = st.tabs(["📊 グラフ（多チャンネル同期）", "�
 with tab1:
     dt_arr = df_tgt["elapsed_time"].values - df_ref["elapsed_time"].values
     channels_cfg = {
-        "speed_kmh": df_ref["speed_kmh"].values,
-        "speed_kmh_tgt": df_tgt["speed_kmh"].values,
+        "speed_kmh": v_ref_arr,
+        "speed_kmh_tgt": v_tgt_arr,
         "rpm": df_ref["rpm"].values if "rpm" in df_ref.columns else None,
         "throttle": df_ref["throttle"].values if "throttle" in df_ref.columns else None,
         "longitudinal_acc": df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None,
@@ -693,7 +752,7 @@ with tab1:
         "afr": df_ref["afr"].values if "afr" in df_ref.columns else None,
         "coolant_temp": df_ref["coolant_temp"].values if "coolant_temp" in df_ref.columns else None,
     }
-    fig_full = plot_multichannel_telemetry(grid_dist, channels_cfg, current_idx, delta_t=dt_arr)
+    fig_full = plot_multichannel_telemetry(grid_dist, channels_cfg, st.session_state.curr_idx, delta_t=dt_arr)
     st.plotly_chart(fig_full, use_container_width=True)
 
 with tab2:
@@ -709,7 +768,7 @@ with tab3:
         st.subheader("ストレート区間 加速比較（基準ラップ）")
         st.dataframe(pd.DataFrame(straight_ref), hide_index=True, use_container_width=True)
 
-    segments = extract_coaching_features(grid_dist, v_ref_arr, df_tgt["speed_kmh"].values, dt_arr, lat_offset)
+    segments = extract_coaching_features(grid_dist, v_ref_arr, v_tgt_arr, dt_arr, lat_offset)
     if segments:
         top = segments[0]
         st.warning(f"いちばんタイムを縮められそうな場所：**{top['start_m']}m 〜 {top['end_m']}m（+{top['time_loss_sec']} 秒ロス）**")
@@ -719,3 +778,14 @@ with tab3:
         with st.spinner("解析中..."):
             advice = generate_driving_advice(segments, straight_ref, straight_tgt, selected_track, car_info)
             st.markdown(advice)
+
+# --- 再生ループ ---
+if st.session_state.is_playing:
+    next_idx = st.session_state.curr_idx + play_step
+    if next_idx >= len(grid_dist):
+        st.session_state.curr_idx = 0
+        st.session_state.is_playing = False
+    else:
+        st.session_state.curr_idx = next_idx
+        time.sleep(0.15)
+        st.rerun()

@@ -452,7 +452,6 @@ def plot_track_map_with_corners(
             badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
             label = f"<b>{name}</b><br>表<b>{v_min_ref:.0f}</b> / 比<b>{v_min_tgt:.0f}</b> ({dv:+.0f})"
 
-            # コース重心から外向きベクトルを計算し、交互に距離を変えてラベル同士の重なりも回避
             dx, dy = px - cx, py - cy
             norm = np.hypot(dx, dy) if np.hypot(dx, dy) > 1e-6 else 1.0
             dist_scale = 78 if (i % 2 == 0) else 108
@@ -484,7 +483,6 @@ def plot_track_map_with_corners(
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    # ブラウザ完結型アニメーション（240フレーム ＋ 線形補間）
     n_frames = 240
     frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
     frames = [
@@ -586,11 +584,11 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         curr_v = y_data[current_idx] if current_idx < len(y_data) else y_data[-1]
         fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=7, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
 
+        # 全サブプロット共通の同期垂直線（固定位置線）
+        fig.add_vline(x=curr_d, line_width=1.4, line_color="rgba(255,255,255,0.85)", row=idx, col=1)
+
         fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
 
-    fig.add_vline(x=curr_d, line_width=1.4, line_color="rgba(255,255,255,0.85)")
-
-    last_row = len(channels)
     max_d = float(dist[-1]) if len(dist) > 0 else 1000.0
     view_span = min(1200.0, max_d)
     x_start = max(0.0, float(curr_d) - view_span * 0.5)
@@ -598,6 +596,7 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
     if x_end - x_start < view_span:
         x_start = max(0.0, x_end - view_span)
 
+    last_row = len(channels)
     fig.update_xaxes(
         range=[x_start, x_end],
         row=last_row, col=1,
@@ -934,7 +933,7 @@ def generate_corner_advice(corner_data, track_name, car_info):
     return response.text
 
 # ==============================================================================
-# 5. メインUI（理論ベストタイム表示 ＋ S字3分割 ＋ 外側吹き出し ＋ タップ移動シークバー）
+# 5. メインUI（垂直線連動 ＋ 理論ベスト ＋ S字3分割 ＋ 外側吹き出し ＋ タップシーク）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref

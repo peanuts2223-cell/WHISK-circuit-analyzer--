@@ -30,7 +30,9 @@ TRACK_PRESETS = {
         # フルコース全長: 5,807m
         "corners": [
             ("1-2コーナー", 520, 960),
-            ("S字(1-2つ目)", 1000, 1340),
+            ("S字(1つ目)", 1000, 1120),
+            ("S字(2つ目)", 1130, 1250),
+            ("S字(3つ目)", 1260, 1380),
             ("逆バンク", 1400, 1680),
             ("ダンロップ", 1720, 1960),
             ("デグナー(1つ目)", 2020, 2240),
@@ -386,7 +388,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（全幅大マップ ＋ YouTube風レンジスライダー追従）
+# 3. グラフ描画コンポーネント（外側吹き出し配置 ＋ YouTube風レンジスライダー追従）
 # ==============================================================================
 def plot_track_map_with_corners(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
@@ -409,7 +411,7 @@ def plot_track_map_with_corners(
             fig.add_annotation(
                 x=float(x_ref[mid_i]), y=float(y_ref[mid_i]),
                 text=f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>",
-                showarrow=True, arrowhead=2, arrowcolor="#ce93d8", ax=0, ay=32,
+                showarrow=True, arrowhead=2, arrowcolor="#ce93d8", ax=0, ay=36,
                 bgcolor="rgba(74, 20, 140, 0.90)", bordercolor="#ce93d8", borderwidth=1,
                 font=dict(color="#ffffff", size=10), borderpad=3,
             )
@@ -436,10 +438,10 @@ def plot_track_map_with_corners(
         textfont=dict(color="white", size=11, family="sans-serif"), showlegend=False,
     ))
 
-    # 3. コーナーのボトムスピード（表示中と比較中の両方を表示）
+    # 3. コーナーのボトムスピード（走行ラインと重ならないよう外側へしっかり吹き出し配置）
     cx, cy = float(np.mean(x_ref)), float(np.mean(y_ref))
     if corner_defs:
-        for name, d_start, d_end in corner_defs:
+        for i, (name, d_start, d_end) in enumerate(corner_defs):
             mask = (dist >= d_start) & (dist <= d_end)
             if not np.any(mask):
                 continue
@@ -451,25 +453,27 @@ def plot_track_map_with_corners(
             dv = v_min_tgt - v_min_ref
 
             badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
-            label = f"{name}<br>表<b>{v_min_ref:.0f}</b> / 比<b>{v_min_tgt:.0f}</b> ({dv:+.0f})"
+            label = f"<b>{name}</b><br>表<b>{v_min_ref:.0f}</b> / 比<b>{v_min_tgt:.0f}</b> ({dv:+.0f})"
 
+            # コース重心から外向きベクトルを計算し、交互に距離を変えてラベル同士の重なりも回避
             dx, dy = px - cx, py - cy
             norm = np.hypot(dx, dy) if np.hypot(dx, dy) > 1e-6 else 1.0
-            ax = (dx / norm) * 48
-            ay = -(dy / norm) * 36
+            dist_scale = 78 if (i % 2 == 0) else 108
+            ax = (dx / norm) * dist_scale
+            ay = -(dy / norm) * (dist_scale * 0.8)
 
             fig.add_trace(go.Scattergl(
                 x=[px], y=[py], mode="markers",
-                marker=dict(size=6, color=badge_color),
+                marker=dict(size=7, color=badge_color, line=dict(color="#111318", width=1.5)),
                 hoverinfo="skip", showlegend=False,
             ))
             fig.add_annotation(
                 x=px, y=py,
                 text=label,
-                showarrow=True, arrowhead=0, arrowcolor=badge_color, arrowwidth=1.2,
+                showarrow=True, arrowhead=2, arrowsize=0.8, arrowcolor=badge_color, arrowwidth=1.4,
                 ax=ax, ay=ay,
-                bgcolor="rgba(17, 19, 24, 0.92)", bordercolor=badge_color, borderwidth=1,
-                font=dict(color="#ffffff", size=9), borderpad=3,
+                bgcolor="rgba(17, 19, 24, 0.94)", bordercolor=badge_color, borderwidth=1.2,
+                font=dict(color="#ffffff", size=9), borderpad=4, align="center",
             )
 
     # 4. 再生用の現在位置マーカー（フレーム更新対象）
@@ -517,7 +521,7 @@ def plot_track_map_with_corners(
         plot_bgcolor="#111318",
         xaxis=dict(visible=False),
         yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
-        margin=dict(l=15, r=15, t=15, b=55),
+        margin=dict(l=70, r=70, t=55, b=75),
         height=620,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
@@ -592,7 +596,6 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
     # 最下段のX軸に YouTube のような横スライドバー（rangeslider）を追加
     last_row = len(channels)
     max_d = float(dist[-1]) if len(dist) > 0 else 1000.0
-    # 初期・追従時の表示幅（例：1200m幅でズーム表示）
     view_span = min(1200.0, max_d)
     x_start = max(0.0, float(curr_d) - view_span * 0.5)
     x_end = min(max_d, x_start + view_span)
@@ -627,7 +630,7 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
     return fig
 
 # ==============================================================================
-# 4. ストレート加速分析・ロス区間抽出・各コーナー比較 & Gemini AIコーチ
+# 4. ストレート加速分析・ロス区間抽出・理論ベスト・各コーナー比較 & Gemini AIコーチ
 # ==============================================================================
 def find_nearest_corner_name(start_m, end_m, corner_defs):
     if not corner_defs:
@@ -703,6 +706,60 @@ def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
             "exit_diff": round(float(v_t[-1] - v_r[-1]), 1),
         })
     return results
+
+@st.cache_data(show_spinner=False)
+def compute_theoretical_best(_df, corner_defs, ref_sess, lap_ref_num):
+    """全ラップの区間最速をつなぎ合わせて理論ベストを算出する"""
+    if not corner_defs or _df is None or _df.empty:
+        return None
+
+    sectors = []
+    groups = list(_df.groupby(["session_name", "lap_number"], sort=True))
+    ref_sector_times = {}
+
+    for name, d_s, d_e in corner_defs:
+        best_t = np.inf
+        best_label = "-"
+        best_min_spd = np.nan
+        for (sess, lap), d in groups:
+            if len(d) < 10 or "elapsed_time" not in d.columns:
+                continue
+            d_sorted = d.sort_values("distance_traveled")
+            d_norm = d_sorted["distance_traveled"].values - d_sorted["distance_traveled"].iloc[0]
+            mask = (d_norm >= d_s) & (d_norm <= d_e)
+            if np.sum(mask) < 3:
+                continue
+            t_vals = d_sorted["elapsed_time"].values[mask]
+            sec_t = float(t_vals[-1] - t_vals[0])
+            if sec_t <= 0 or not np.isfinite(sec_t):
+                continue
+            min_spd = float(np.min(d_sorted["speed_kmh"].values[mask]))
+
+            if sess == ref_sess and int(lap) == int(lap_ref_num):
+                ref_sector_times[name] = (sec_t, min_spd)
+            if sec_t < best_t:
+                best_t = sec_t
+                best_label = f"{sess} L{int(lap)}"
+                best_min_spd = min_spd
+
+        if np.isfinite(best_t):
+            ref_t, ref_spd = ref_sector_times.get(name, (np.nan, np.nan))
+            diff_t = ref_t - best_t if pd.notna(ref_t) else np.nan
+            sectors.append({
+                "区間": name,
+                "最速ラップ": best_label,
+                "理論ベスト(秒)": round(best_t, 3),
+                "表示中(秒)": round(ref_t, 3) if pd.notna(ref_t) else "-",
+                "伸びしろ(秒)": round(diff_t, 3) if pd.notna(diff_t) else "-",
+                "最速ボトム(km/h)": round(best_min_spd, 1),
+                "表示中ボトム(km/h)": round(ref_spd, 1) if pd.notna(ref_spd) else "-",
+            })
+
+    total_gain = sum(s["伸びしろ(秒)"] for s in sectors if isinstance(s["伸びしろ(秒)"], float))
+    return {
+        "sectors": sectors,
+        "total_gain_sec": round(total_gain, 3),
+    }
 
 def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, window_m=150, corner_defs=None):
     if len(grid_dist) < 5:
@@ -796,6 +853,37 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
     return response.text
 
+def generate_theoretical_best_advice(theo_data, track_name, car_info):
+    """理論ベストとのギャップからアドバイスを生成"""
+    api_key = st.secrets.get("GEMINI_API_KEY") if "GEMINI_API_KEY" in st.secrets else os.environ.get("GEMINI_API_KEY")
+    if not HAS_GENAI:
+        return "エラー: `google-genai` パッケージがインストールされていません。"
+    if not api_key:
+        return "エラー: Secretsに `GEMINI_API_KEY` が設定されていません。"
+
+    client = genai.Client(api_key=api_key)
+    lines = ""
+    for s in theo_data["sectors"]:
+        lines += (
+            f"- {s['区間']}: 最速 {s['理論ベスト(秒)']}s ({s['最速ラップ']}, ボトム {s['最速ボトム(km/h)']}km/h) "
+            f"vs 表示中 {s['表示中(秒)']}s (ボトム {s['表示中ボトム(km/h)']}km/h) → 伸びしろ {s['伸びしろ(秒)']}s\n"
+        )
+
+    prompt = f"""
+あなたは経験豊富なレーシングチームのチーフエンジニア兼ドライビングコーチです。
+以下は、読み込んだ全ラップの各コーナー最速をつなぎ合わせた **「理論ベスト」と現在の表示中ラップの比較データ** です。
+合計で **約 {theo_data['total_gain_sec']:.3f} 秒** の伸びしろがあります。
+どのコーナーを優先して取り戻せば最も効率よくタイムを更新できるか、ドライバーに端的なアドバイスを出力してください。
+- コース: {track_name}
+- 車両: {car_info}
+※走行ライン（GPS横ズレ）に関する言及は不要です。
+
+【各コーナー 理論ベスト vs 表示中ラップ】
+{lines}
+"""
+    response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+    return response.text
+
 def generate_corner_advice(corner_data, track_name, car_info):
     """選択した1コーナー専用のGemini AIアドバイスを生成"""
     api_key = st.secrets.get("GEMINI_API_KEY") if "GEMINI_API_KEY" in st.secrets else os.environ.get("GEMINI_API_KEY")
@@ -826,7 +914,7 @@ def generate_corner_advice(corner_data, track_name, car_info):
     return response.text
 
 # ==============================================================================
-# 5. メインUI（タップ移動シークバー ＋ ワンタップボタン ＋ 各コーナーAI切替）
+# 5. メインUI（S字3分割 ＋ 外側吹き出し ＋ 理論ベストAI ＋ タップ移動シークバー）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
@@ -1170,7 +1258,7 @@ hud_c3.metric(f"現在速度 ({state_label})", f"{v_ref_arr[current_idx]:.1f} km
 hud_c4.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G" if "longitudinal_acc" in df_ref.columns else "-")
 hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "lateral_acc" in df_ref.columns else "-")
 
-# --- 下段マルチチャンネル ＆ AI（ボタン式切り替え）---
+# --- 下段マルチチャンネル ＆ AI（ボタン式切り替え・理論ベスト対応）---
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
@@ -1199,8 +1287,8 @@ with tab2:
     straight_tgt = extract_straight_acceleration(df_tgt, straight_defs)
     corner_comps = extract_corner_comparisons(grid_dist, v_ref_arr, v_tgt_arr, dt_arr, active_corners)
 
-    # ボタン式切り替え用の状態管理
-    mode_options = ["全体・ロス上位3"] + [c["corner"] for c in corner_comps]
+    # ボタン式切り替え用の状態管理（理論ベストを追加）
+    mode_options = ["全体・ロス上位3", "理論ベスト"] + [c["corner"] for c in corner_comps]
     if "ai_target_mode" not in st.session_state or st.session_state.ai_target_mode not in mode_options:
         st.session_state.ai_target_mode = "全体・ロス上位3"
 
@@ -1237,6 +1325,18 @@ with tab2:
             with st.spinner("全体の走行データを解析中..."):
                 advice = generate_driving_advice(segments, straight_ref, straight_tgt, selected_track, car_info)
                 st.markdown(advice)
+    elif active_mode == "理論ベスト":
+        theo_data = compute_theoretical_best(df, active_corners, ref_sess, lap_ref_num)
+        if theo_data and theo_data["sectors"]:
+            st.subheader("🏆 理論ベスト（全ラップ最速つなぎ合わせ） vs 表示中ラップ")
+            st.info(f"各コーナーの最速区間をまとめた理論上の伸びしろ：**{theo_data['total_gain_sec']:.3f} 秒**")
+            st.dataframe(pd.DataFrame(theo_data["sectors"]), hide_index=True, use_container_width=True)
+            if st.button("Gemini AIアドバイスを生成（理論ベスト）", key="gen_ai_theo", type="primary"):
+                with st.spinner("理論ベストとのギャップを解析中..."):
+                    advice = generate_theoretical_best_advice(theo_data, selected_track, car_info)
+                    st.markdown(advice)
+        else:
+            st.warning("理論ベストを算出できる区間データがありません。")
     else:
         c_data = next((c for c in corner_comps if c["corner"] == active_mode), None)
         if c_data:

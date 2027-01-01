@@ -627,7 +627,7 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
     return fig
 
 # ==============================================================================
-# 4. ストレート加速分析・ロス区間抽出 & Gemini AIコーチ
+# 4. ストレート加速分析・ロス区間抽出・各コーナー比較 & Gemini AIコーチ
 # ==============================================================================
 def find_nearest_corner_name(start_m, end_m, corner_defs):
     if not corner_defs:
@@ -663,6 +663,44 @@ def extract_straight_acceleration(df_lap: pd.DataFrame, straight_defs: list) -> 
             "最高速(km/h)": round(max_v, 1),
             "所要時間(秒)": round(elapsed, 2) if pd.notna(elapsed) else "-",
             "平均加速G": round(avg_g, 3) if pd.notna(avg_g) else "-",
+        })
+    return results
+
+def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
+    """全コーナーについて基準 vs 比較の数値差を抽出する"""
+    results = []
+    if not corner_defs:
+        return results
+    diffs = np.diff(grid_dist)
+    valid_diffs = diffs[(diffs > 0) & np.isfinite(diffs)]
+    step_m = float(np.median(valid_diffs)) if len(valid_diffs) > 0 else 1.0
+
+    for name, d_s, d_e in corner_defs:
+        mask = (grid_dist >= d_s) & (grid_dist <= d_e)
+        if np.sum(mask) < 3:
+            continue
+        idxs = np.where(mask)[0]
+        v_r = v_ref[idxs]
+        v_t = v_tgt[idxs]
+        min_r_i = int(np.argmin(v_r))
+        min_t_i = int(np.argmin(v_t))
+        sec_loss = float(dt_arr[idxs[-1]] - dt_arr[idxs[0]])
+
+        results.append({
+            "corner": name,
+            "start_m": int(grid_dist[idxs[0]]),
+            "end_m": int(grid_dist[idxs[-1]]),
+            "time_loss_sec": round(sec_loss, 3),
+            "entry_ref": round(float(v_r[0]), 1),
+            "entry_tgt": round(float(v_t[0]), 1),
+            "entry_diff": round(float(v_t[0] - v_r[0]), 1),
+            "bottom_ref": round(float(v_r[min_r_i]), 1),
+            "bottom_tgt": round(float(v_t[min_t_i]), 1),
+            "bottom_diff": round(float(v_t[min_t_i] - v_r[min_r_i]), 1),
+            "bottom_pos_diff_m": round(float((min_t_i - min_r_i) * step_m), 1),
+            "exit_ref": round(float(v_r[-1]), 1),
+            "exit_tgt": round(float(v_t[-1]), 1),
+            "exit_diff": round(float(v_t[-1] - v_r[-1]), 1),
         })
     return results
 
@@ -758,8 +796,37 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
     return response.text
 
+def generate_corner_advice(corner_data, track_name, car_info):
+    """選択した1コーナー専用のGemini AIアドバイスを生成"""
+    api_key = st.secrets.get("GEMINI_API_KEY") if "GEMINI_API_KEY" in st.secrets else os.environ.get("GEMINI_API_KEY")
+    if not HAS_GENAI:
+        return "エラー: `google-genai` パッケージがインストールされていません。"
+    if not api_key:
+        return "エラー: Secretsに `GEMINI_API_KEY` が設定されていません。"
+
+    client = genai.Client(api_key=api_key)
+    c = corner_data
+    prompt = f"""
+あなたは経験豊富なレーシングチームのチーフエンジニア兼ドライビングコーチです。
+以下の **「{c['corner']}」単独の走行データ比較**（ターゲットラップ vs 基準ラップ）をもとに、
+このコーナーでタイムを削るためにドライバーが次の走行枠で試すべき具体的な操作アドバイスを3行〜5行で端的に出力してください。
+- コース: {track_name}
+- 車両: {car_info}
+- 符号はすべて (ターゲット - 基準) です。
+※走行ライン（GPS横ズレ）に関する言及は不要です。ブレーキング・ボトムスピード・アクセルオンのタイミングのみに絞ってください。
+
+【{c['corner']}（{c['start_m']}m 〜 {c['end_m']}m）のデータ】
+- 区間タイム差: {c['time_loss_sec']:+.3f} 秒（※プラスは遅い）
+- 進入速度: {c['entry_tgt']} vs {c['entry_ref']} km/h ({c['entry_diff']:+.1f} km/h)
+- ボトム速度: {c['bottom_tgt']} vs {c['bottom_ref']} km/h ({c['bottom_diff']:+.1f} km/h)
+- ボトム地点のズレ: {c['bottom_pos_diff_m']:+.1f} m（※プラスは奥）
+- 脱出速度: {c['exit_tgt']} vs {c['exit_ref']} km/h ({c['exit_diff']:+.1f} km/h)
+"""
+    response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+    return response.text
+
 # ==============================================================================
-# 5. メインUI（タップ移動シークバー ＋ ワンタップボタン ＋ コーナージャンプ ＋ 滑らか再生）
+# 5. メインUI（タップ移動シークバー ＋ ワンタップボタン ＋ 各コーナーAI切替）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
@@ -791,7 +858,7 @@ if os.path.exists(CACHE_PATH) or os.path.exists(CACHE_PKL_PATH):
             os.remove(CACHE_PATH)
         if os.path.exists(CACHE_PKL_PATH):
             os.remove(CACHE_PKL_PATH)
-        for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "last_upload_sig", "curr_dist_m"]:
+        for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "last_upload_sig", "curr_dist_m", "ai_target_mode"]:
             if k in st.session_state:
                 del st.session_state[k]
         if "d" in st.query_params:
@@ -801,7 +868,7 @@ if os.path.exists(CACHE_PATH) or os.path.exists(CACHE_PKL_PATH):
 current_upload_sig = tuple((uf.name, uf.size) for uf in uploaded_files) if uploaded_files else ()
 if uploaded_files and st.session_state.get("last_upload_sig") != current_upload_sig:
     st.session_state.last_upload_sig = current_upload_sig
-    for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "curr_dist_m"]:
+    for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "curr_dist_m", "ai_target_mode"]:
         if k in st.session_state:
             del st.session_state[k]
     if "d" in st.query_params:
@@ -1103,7 +1170,7 @@ hud_c3.metric(f"現在速度 ({state_label})", f"{v_ref_arr[current_idx]:.1f} km
 hud_c4.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G" if "longitudinal_acc" in df_ref.columns else "-")
 hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "lateral_acc" in df_ref.columns else "-")
 
-# --- 下段マルチチャンネル ＆ AI ---
+# --- 下段マルチチャンネル ＆ AI（ボタン式切り替え）---
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
@@ -1130,17 +1197,58 @@ with tab2:
     straight_defs = track_info.get("straights", [])
     straight_ref = extract_straight_acceleration(df_ref, straight_defs)
     straight_tgt = extract_straight_acceleration(df_tgt, straight_defs)
+    corner_comps = extract_corner_comparisons(grid_dist, v_ref_arr, v_tgt_arr, dt_arr, active_corners)
 
-    if straight_ref:
-        st.subheader("ストレート区間 加速比較（基準ラップ）")
-        st.dataframe(pd.DataFrame(straight_ref), hide_index=True, use_container_width=True)
+    # ボタン式切り替え用の状態管理
+    mode_options = ["全体・ロス上位3"] + [c["corner"] for c in corner_comps]
+    if "ai_target_mode" not in st.session_state or st.session_state.ai_target_mode not in mode_options:
+        st.session_state.ai_target_mode = "全体・ロス上位3"
 
-    if segments:
-        top = segments[0]
-        st.warning(f"いちばんタイムを縮められそうな場所：**{top['corner']}（{top['start_m']}m 〜 {top['end_m']}m / +{top['time_loss_sec']} 秒ロス）**")
-        st.dataframe(pd.DataFrame(segments), hide_index=True, use_container_width=True)
+    st.caption("アドバイス対象をボタンで切り替え")
+    n_cols = 5
+    for row_start in range(0, len(mode_options), n_cols):
+        row_items = mode_options[row_start:row_start + n_cols]
+        cols = st.columns(n_cols)
+        for col, opt in zip(cols, row_items):
+            is_active = (st.session_state.ai_target_mode == opt)
+            if col.button(
+                opt,
+                key=f"ai_btn_{opt}",
+                type="primary" if is_active else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state.ai_target_mode = opt
+                st.rerun()
 
-    if st.button("Gemini AIアドバイスを生成する"):
-        with st.spinner("解析中..."):
-            advice = generate_driving_advice(segments, straight_ref, straight_tgt, selected_track, car_info)
-            st.markdown(advice)
+    st.divider()
+    active_mode = st.session_state.ai_target_mode
+
+    if active_mode == "全体・ロス上位3":
+        if straight_ref:
+            st.subheader("ストレート区間 加速比較（基準ラップ）")
+            st.dataframe(pd.DataFrame(straight_ref), hide_index=True, use_container_width=True)
+
+        if segments:
+            top = segments[0]
+            st.warning(f"いちばんタイムを縮められそうな場所：**{top['corner']}（{top['start_m']}m 〜 {top['end_m']}m / +{top['time_loss_sec']} 秒ロス）**")
+            st.dataframe(pd.DataFrame(segments), hide_index=True, use_container_width=True)
+
+        if st.button("Gemini AIアドバイスを生成（全体）", key="gen_ai_all", type="primary"):
+            with st.spinner("全体の走行データを解析中..."):
+                advice = generate_driving_advice(segments, straight_ref, straight_tgt, selected_track, car_info)
+                st.markdown(advice)
+    else:
+        c_data = next((c for c in corner_comps if c["corner"] == active_mode), None)
+        if c_data:
+            st.subheader(f"📍 {c_data['corner']}（{c_data['start_m']}m 〜 {c_data['end_m']}m）")
+            m1, m2, m3, m4, m5 = st.columns(5)
+            m1.metric("区間タイム差", f"{c_data['time_loss_sec']:+.3f} s")
+            m2.metric("進入速度 (比)", f"{c_data['entry_tgt']} km/h", delta=f"{c_data['entry_diff']:+.1f} km/h")
+            m3.metric("ボトム速度 (比)", f"{c_data['bottom_tgt']} km/h", delta=f"{c_data['bottom_diff']:+.1f} km/h")
+            m4.metric("ボトム位置ズレ", f"{c_data['bottom_pos_diff_m']:+.1f} m", help="プラスは奥（ブレーキ遅め）")
+            m5.metric("脱出速度 (比)", f"{c_data['exit_tgt']} km/h", delta=f"{c_data['exit_diff']:+.1f} km/h")
+
+            if st.button(f"Gemini AIアドバイスを生成（{c_data['corner']}）", key=f"gen_ai_{c_data['corner']}", type="primary"):
+                with st.spinner(f"{c_data['corner']} を解析中..."):
+                    advice = generate_corner_advice(c_data, selected_track, car_info)
+                    st.markdown(advice)

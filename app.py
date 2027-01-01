@@ -1,6 +1,5 @@
 import io
 import os
-import time
 import zipfile
 import numpy as np
 import pandas as pd
@@ -304,7 +303,7 @@ def generate_demo_df() -> pd.DataFrame:
     return pd.concat(laps_data, ignore_index=True)
 
 # ==============================================================================
-# 2. 座標変換・共通距離グリッド補間・コーナー自動検出
+# 2. 座標変換・共通距離グリッド補間
 # ==============================================================================
 def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
     lat = np.asarray(lat, dtype=float)
@@ -320,34 +319,6 @@ def classify_accel_state(speed_kmh):
     state[speed_kmh >= 120] = 1
     state[speed_kmh <= 80] = -1
     return state
-
-def detect_corners_from_speed(dist, speed_kmh, min_prominence=12.0, min_gap_m=180.0):
-    """実データの速度の谷（ローカルミニマム）からコーナー区間を自動検出する"""
-    if len(dist) < 20:
-        return []
-    # ノイズ除去のための移動平均
-    k = max(3, len(speed_kmh) // 120)
-    if k % 2 == 0:
-        k += 1
-    spd_s = np.convolve(speed_kmh, np.ones(k) / k, mode="same")
-
-    valleys = []
-    for i in range(k, len(spd_s) - k):
-        if spd_s[i] <= spd_s[i - 1] and spd_s[i] <= spd_s[i + 1]:
-            w_l = max(0, i - k * 4)
-            w_r = min(len(spd_s), i + k * 4)
-            local_max = max(float(np.max(spd_s[w_l:i + 1])), float(np.max(spd_s[i:w_r])))
-            if local_max - spd_s[i] >= min_prominence:
-                if not valleys or (dist[i] - dist[valleys[-1]] >= min_gap_m):
-                    valleys.append(i)
-                elif spd_s[i] < spd_s[valleys[-1]]:
-                    valleys[-1] = i
-
-    corners = []
-    for idx, v_i in enumerate(valleys, start=1):
-        d_c = float(dist[v_i])
-        corners.append((f"C{idx}", max(0.0, d_c - 65.0), min(float(dist[-1]), d_c + 65.0)))
-    return corners
 
 @st.cache_data(show_spinner=False)
 def prepare_comparison_data(
@@ -407,10 +378,10 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（全幅大マップ ＋ 共通スライダー完全同期）
+# 3. グラフ描画コンポーネント（全幅大マップ ＋ 滑らかなブラウザ完結アニメーション）
 # ==============================================================================
 def plot_track_map_with_corners(
-    x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, dist, accel_state,
+    x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
     current_idx=0, corner_defs=None, show_tgt_line=True, worst_seg=None
 ):
     fig = go.Figure()
@@ -493,20 +464,44 @@ def plot_track_map_with_corners(
                 font=dict(color="#ffffff", size=9), borderpad=3,
             )
 
-    # 4. 共通スライダーと完全同期した現在位置マーカー
+    # 4. 再生用の現在位置マーカー（フレーム更新対象）
     curr_x, curr_y = float(x_ref[current_idx]), float(y_ref[current_idx])
-    curr_v = float(speed_ref[current_idx])
-    fig.add_trace(go.Scattergl(
-        x=[curr_x], y=[curr_y], mode="markers",
-        marker=dict(size=14, color="#ffffff", line=dict(color="#111111", width=2.5)),
-        hoverinfo="skip", showlegend=False,
+    fig.add_trace(go.Scatter(
+        x=[curr_x], y=[curr_y], mode="markers+text",
+        marker=dict(size=13, color="#ffffff", line=dict(color="#111111", width=2.5)),
+        text=[f"<b>{speed_ref[current_idx]:.0f} km/h</b>"],
+        textposition="top center", textfont=dict(color="#ffffff", size=11),
+        showlegend=False,
     ))
-    fig.add_annotation(
-        x=curr_x, y=curr_y,
-        text=f"<b>{curr_v:.0f} km/h</b>",
-        showarrow=True, arrowhead=0, ax=0, ay=-28,
-        bgcolor="#ffffff", font=dict(color="#111111", size=11), borderpad=3,
-    )
+    moving_trace_idx = len(fig.data) - 1
+
+    # ブラウザ完結型アニメーション（240フレーム ＋ 線形補間）
+    n_frames = 240
+    frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
+    frames = [
+        go.Frame(
+            data=[go.Scatter(
+                x=[float(x_ref[i])], y=[float(y_ref[i])],
+                text=[f"<b>{speed_ref[i]:.0f} km/h</b>"],
+            )],
+            traces=[moving_trace_idx],
+            name=str(i),
+        )
+        for i in frame_indices
+    ]
+    fig.frames = frames
+
+    if elapsed_time_ref is not None and len(elapsed_time_ref) > 1:
+        total_lap_sec = float(np.nanmax(elapsed_time_ref) - np.nanmin(elapsed_time_ref))
+        if total_lap_sec <= 0 or not np.isfinite(total_lap_sec):
+            total_lap_sec = 120.0
+    else:
+        total_lap_sec = 120.0
+
+    dur_1x_ms = max(80, int((total_lap_sec * 1000.0) / max(1, len(frame_indices))))
+    dur_2x_ms = max(40, dur_1x_ms // 2)
+    trans_1x_ms = int(dur_1x_ms * 0.9)
+    trans_2x_ms = int(dur_2x_ms * 0.9)
 
     fig.update_layout(
         template="plotly_dark",
@@ -514,8 +509,25 @@ def plot_track_map_with_corners(
         plot_bgcolor="#111318",
         xaxis=dict(visible=False),
         yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
-        margin=dict(l=10, r=10, t=10, b=10),
+        margin=dict(l=15, r=15, t=15, b=55),
         height=620,
+        updatemenus=[dict(
+            type="buttons", showactive=False, direction="left",
+            x=0.02, y=-0.02, bgcolor="#1f3b4d", bordercolor="#38d39f",
+            font=dict(color="white", size=11),
+            buttons=[
+                dict(label="▶ 1x再生", method="animate", args=[None, {"frame": {"duration": dur_1x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_1x_ms, "easing": "linear"}}]),
+                dict(label="▶ 2x", method="animate", args=[None, {"frame": {"duration": dur_2x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_2x_ms, "easing": "linear"}}]),
+                dict(label="⏸ 停止", method="animate", args=[[None], {"frame": {"duration": 0, "redraw": False}, "mode": "immediate", "transition": {"duration": 0}}]),
+            ],
+        )],
+        sliders=[dict(
+            active=0, x=0.30, y=-0.02, len=0.68,
+            bgcolor="#262b36", bordercolor="#444b5a",
+            font=dict(color="#aaaaaa", size=9),
+            currentvalue=dict(visible=False),
+            steps=[dict(method="animate", args=[[str(i)], {"mode": "immediate", "frame": {"duration": 0, "redraw": False}, "transition": {"duration": 0}}], label="") for i in frame_indices],
+        )],
     )
     return fig
 
@@ -580,7 +592,7 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
     return fig
 
 # ==============================================================================
-# 4. ストレート加速分析・ロス区間抽出 & Gemini AIコーチ（走行ライン記述削除）
+# 4. ストレート加速分析・ロス区間抽出 & Gemini AIコーチ
 # ==============================================================================
 def find_nearest_corner_name(start_m, end_m, corner_defs):
     if not corner_defs:
@@ -712,7 +724,7 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（共通スライダー・再生ボタン完全同期 ＋ 走行ライン削除）
+# 5. メインUI（タップ移動シークバー ＋ ワンタップボタン ＋ コーナージャンプ ＋ 滑らか再生）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
@@ -744,17 +756,21 @@ if os.path.exists(CACHE_PATH) or os.path.exists(CACHE_PKL_PATH):
             os.remove(CACHE_PATH)
         if os.path.exists(CACHE_PKL_PATH):
             os.remove(CACHE_PKL_PATH)
-        for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "last_upload_sig"]:
+        for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "last_upload_sig", "curr_dist_m"]:
             if k in st.session_state:
                 del st.session_state[k]
+        if "d" in st.query_params:
+            del st.query_params["d"]
         st.rerun()
 
 current_upload_sig = tuple((uf.name, uf.size) for uf in uploaded_files) if uploaded_files else ()
 if uploaded_files and st.session_state.get("last_upload_sig") != current_upload_sig:
     st.session_state.last_upload_sig = current_upload_sig
-    for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks"]:
+    for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "curr_dist_m"]:
         if k in st.session_state:
             del st.session_state[k]
+    if "d" in st.query_params:
+        del st.query_params["d"]
 
 df = None
 if uploaded_files:
@@ -828,9 +844,8 @@ tgt_id = st.sidebar.selectbox(
     on_change=sync_tgt_from_sidebar,
 )
 
-st.sidebar.header("3. コーナー表示・位置補正")
-auto_corner = st.sidebar.checkbox("速度の谷からコーナー自動検出（ズレ防止・推奨）", value=True)
-corner_offset_m = st.sidebar.slider("プリセット時のコーナー位置補正 (m)", -2000, 2000, 0, step=20)
+st.sidebar.header("3. 位置ズレ補正")
+corner_offset_m = st.sidebar.slider("コーナー位置補正 (m)", -2000, 2000, 0, step=20)
 tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", -200, 200, 0, step=5)
 
 ref_sess, ref_lap_str = ref_id.split(" | Lap ")
@@ -847,13 +862,10 @@ lap_tgt_num = int(tgt_lap_str)
     tgt_dist_offset=tgt_dist_offset,
 )
 
-if auto_corner:
-    active_corners = detect_corners_from_speed(grid_dist, v_ref_arr)
-else:
-    active_corners = [
-        (name, d_s + corner_offset_m, d_e + corner_offset_m)
-        for name, d_s, d_e in track_info["corners"]
-    ]
+active_corners = [
+    (name, d_s + corner_offset_m, d_e + corner_offset_m)
+    for name, d_s, d_e in track_info["corners"]
+]
 
 # --- タイトル & ボタン付きラップ一覧テーブル ---
 st.title(f"🏁 {selected_track}")
@@ -920,35 +932,114 @@ if st.session_state.hidden_laps:
         st.session_state.hidden_laps.clear()
         st.rerun()
 
-# --- 共通再生コントロール & スライドバー（マップ・HUD・全グラフ完全同期）---
-if "curr_idx" not in st.session_state or st.session_state.curr_idx >= len(grid_dist):
-    st.session_state.curr_idx = 0
-if "is_playing" not in st.session_state:
-    st.session_state.is_playing = False
+# --- タップした位置に即座に移動する距離コントロール & コーナージャンプボタン ---
+max_d_int = int(grid_dist[-1]) if len(grid_dist) > 0 else 100
+if "curr_dist_m" not in st.session_state:
+    st.session_state.curr_dist_m = min(600, max_d_int)
 
-ctrl1, ctrl2, ctrl3, ctrl4, ctrl5 = st.columns([0.9, 0.9, 0.9, 1.3, 4.0])
-with ctrl1:
-    if st.button("▶ 再生", use_container_width=True):
-        st.session_state.is_playing = True
-with ctrl2:
-    if st.button("⏸ 停止", use_container_width=True):
-        st.session_state.is_playing = False
-with ctrl3:
-    if st.button("⏮ 先頭へ", use_container_width=True):
-        st.session_state.is_playing = False
-        st.session_state.curr_idx = 0
-with ctrl4:
-    play_step = st.select_slider("送り量", options=[4, 8, 15, 30], value=8, label_visibility="collapsed")
-with ctrl5:
-    slider_val = st.slider(
-        "共通位置スライダー（距離 m）",
-        0, len(grid_dist) - 1, st.session_state.curr_idx,
-        format="地点インデックス: %d", label_visibility="collapsed",
+# URLクエリパラメータからのタップ位置受け取り
+if "d" in st.query_params:
+    try:
+        q_d = int(st.query_params["d"])
+        if 0 <= q_d <= max_d_int and q_d != st.session_state.curr_dist_m:
+            st.session_state.curr_dist_m = q_d
+    except ValueError:
+        pass
+
+st.session_state.curr_dist_m = max(0, min(st.session_state.curr_dist_m, max_d_int))
+
+st.markdown(f"**確認位置：{st.session_state.curr_dist_m} m**")
+
+btn1, btn2, btn3, btn4, btn5, btn6 = st.columns(6)
+if btn1.button("⏮ 0m", use_container_width=True):
+    st.session_state.curr_dist_m = 0
+    st.query_params["d"] = "0"
+    st.rerun()
+if btn2.button("◀◀ -200m", use_container_width=True):
+    st.session_state.curr_dist_m = max(0, st.session_state.curr_dist_m - 200)
+    st.query_params["d"] = str(st.session_state.curr_dist_m)
+    st.rerun()
+if btn3.button("◀ -50m", use_container_width=True):
+    st.session_state.curr_dist_m = max(0, st.session_state.curr_dist_m - 50)
+    st.query_params["d"] = str(st.session_state.curr_dist_m)
+    st.rerun()
+if btn4.button("+50m ▶", use_container_width=True):
+    st.session_state.curr_dist_m = min(max_d_int, st.session_state.curr_dist_m + 50)
+    st.query_params["d"] = str(st.session_state.curr_dist_m)
+    st.rerun()
+if btn5.button("+200m ▶▶", use_container_width=True):
+    st.session_state.curr_dist_m = min(max_d_int, st.session_state.curr_dist_m + 200)
+    st.query_params["d"] = str(st.session_state.curr_dist_m)
+    st.rerun()
+if btn6.button("末尾 ⏭", use_container_width=True):
+    st.session_state.curr_dist_m = max_d_int
+    st.query_params["d"] = str(st.session_state.curr_dist_m)
+    st.rerun()
+
+# タップした位置に即座に移動するカスタム・シークバー（HTML/CSS）
+n_bins = 40
+pct_now = (st.session_state.curr_dist_m / max_d_int * 100.0) if max_d_int > 0 else 0.0
+
+bar_segments = []
+for b in range(n_bins):
+    target_d = int(round((b / (n_bins - 1)) * max_d_int))
+    seg_left = (b / n_bins) * 100.0
+    seg_width = 100.0 / n_bins
+    bar_segments.append(
+        f'<a href="?d={target_d}" target="_self" title="{target_d} m" '
+        f'style="position:absolute; left:{seg_left:.2f}%; width:{seg_width:.2f}%; top:0; bottom:0; z-index:2; text-decoration:none;"></a>'
     )
-    if not st.session_state.is_playing:
-        st.session_state.curr_idx = slider_val
 
-current_idx = st.session_state.curr_idx
+seekbar_html = f"""
+<div style="margin: 6px 0 10px 0;">
+  <div style="position:relative; height:26px; background:#262b36; border-radius:13px; border:1px solid #444b5a; overflow:hidden; cursor:pointer;">
+    <div style="position:absolute; left:0; top:0; bottom:0; width:{pct_now:.2f}%; background:linear-gradient(90deg, #1f6feb, #38d39f); border-radius:13px 0 0 13px; z-index:1;"></div>
+    <div style="position:absolute; left:calc({pct_now:.2f}% - 9px); top:3px; width:18px; height:18px; background:#ffffff; border:2px solid #111318; border-radius:50%; z-index:3; pointer-events:none; box-shadow:0 0 4px rgba(0,0,0,0.6);"></div>
+    {''.join(bar_segments)}
+  </div>
+  <div style="display:flex; justify-content:space-between; font-size:11px; color:#aaaaaa; margin-top:2px;">
+    <span>0 m</span>
+    <span>{max_d_int // 4} m</span>
+    <span>{max_d_int // 2} m</span>
+    <span>{(max_d_int * 3) // 4} m</span>
+    <span>{max_d_int} m</span>
+  </div>
+</div>
+"""
+st.markdown(seekbar_html, unsafe_allow_html=True)
+
+# 細かい10m単位の調整用にスライダーも併用
+selected_dist_m = st.slider(
+    "確認位置（距離 m）",
+    min_value=0,
+    max_value=max_d_int,
+    value=int(st.session_state.curr_dist_m),
+    step=10,
+    format="%d m",
+    label_visibility="collapsed",
+)
+if selected_dist_m != st.session_state.curr_dist_m:
+    st.session_state.curr_dist_m = selected_dist_m
+    st.query_params["d"] = str(selected_dist_m)
+    st.rerun()
+
+# コーナー名ワンタップジャンプボタン
+if active_corners:
+    st.caption("コーナーへワンタップ移動（ボトム地点）")
+    c_cols = st.columns(min(6, len(active_corners)))
+    for i, (c_label, d_s, d_e) in enumerate(active_corners):
+        mask = (grid_dist >= d_s) & (grid_dist <= d_e)
+        if not np.any(mask):
+            continue
+        idxs = np.where(mask)[0]
+        min_idx = idxs[int(np.argmin(v_ref_arr[idxs]))]
+        jump_d = int(grid_dist[min_idx])
+        if c_cols[i % len(c_cols)].button(c_label, key=f"jump_{i}", use_container_width=True):
+            st.session_state.curr_dist_m = jump_d
+            st.query_params["d"] = str(jump_d)
+            st.rerun()
+
+current_idx = int(np.argmin(np.abs(grid_dist - st.session_state.curr_dist_m)))
 curr_d = grid_dist[current_idx]
 
 dt_arr = df_tgt["elapsed_time"].values - df_ref["elapsed_time"].values
@@ -957,9 +1048,10 @@ segments = extract_coaching_features(
 )
 worst_seg = segments[0] if segments else None
 
-# --- 全幅コースマップ ---
+# --- 全幅コースマップ（ブラウザ完結の滑らかな再生ボタン付き）---
+elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_track_map_with_corners(
-    x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr,
+    x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
     grid_dist, accel_state_ref, current_idx, active_corners,
     worst_seg=worst_seg,
 )
@@ -980,7 +1072,7 @@ hud_c3.metric(f"現在速度 ({state_label})", f"{v_ref_arr[current_idx]:.1f} km
 hud_c4.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G" if "longitudinal_acc" in df_ref.columns else "-")
 hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "lateral_acc" in df_ref.columns else "-")
 
-# --- 下段マルチチャンネル ＆ AI（走行ラインタブ削除済み）---
+# --- 下段マルチチャンネル ＆ AI ---
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
@@ -1021,14 +1113,3 @@ with tab2:
         with st.spinner("解析中..."):
             advice = generate_driving_advice(segments, straight_ref, straight_tgt, selected_track, car_info)
             st.markdown(advice)
-
-# --- 同期再生ループ ---
-if st.session_state.is_playing:
-    next_idx = st.session_state.curr_idx + play_step
-    if next_idx >= len(grid_dist):
-        st.session_state.curr_idx = 0
-        st.session_state.is_playing = False
-    else:
-        st.session_state.curr_idx = next_idx
-        time.sleep(0.20)
-        st.rerun()

@@ -26,7 +26,7 @@ TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
         "lat0": 34.8433,
         "lon0": 136.5388,
-        "default_car": "FF軽自動車 (N-ONE)",
+        "default_car": "スポーツカー (GR86/Civic)",
         "corners": [
             ("1-2コーナー", 600, 1050),
             ("S字(2つ目)", 1150, 1450),
@@ -68,13 +68,13 @@ TRACK_PRESETS = {
     "その他・フリー設定": {
         "lat0": 34.8433,
         "lon0": 136.5388,
-        "default_car": "FF軽自動車 (N-ONE)",
+        "default_car": "スポーツカー",
         "corners": [],
     },
 }
 
 # ==============================================================================
-# 1. rc_loader: RaceChrono Pro v3 CSV / RCZ ローダー & ラップ集計
+# 1. rc_loader & lap_summary: サンプリング維持・データ集計
 # ==============================================================================
 def format_lap_time(sec: float) -> str:
     if pd.isna(sec) or sec <= 0:
@@ -145,7 +145,7 @@ def read_uploaded_log(uploaded_file) -> pd.DataFrame | None:
     else:
         return load_racechrono_v3_csv(raw)
 
-def build_lap_summary(df: pd.DataFrame) -> pd.DataFrame:
+def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[int], int]:
     rows = []
     laps = sorted(df["lap_number"].dropna().unique())
     for lap in laps:
@@ -168,9 +168,8 @@ def build_lap_summary(df: pd.DataFrame) -> pd.DataFrame:
 
     summary = pd.DataFrame(rows)
     if summary.empty:
-        return summary
+        return pd.DataFrame(), [], 0
 
-    # PIT / IN / OUT の簡易判定（中央値の1.15倍以上または距離極端）
     valid_secs = summary["lap_sec"].dropna()
     best_sec = valid_secs.min() if not valid_secs.empty else np.nan
     med_sec = valid_secs.median() if not valid_secs.empty else np.nan
@@ -193,10 +192,22 @@ def build_lap_summary(df: pd.DataFrame) -> pd.DataFrame:
         lambda x: f"+{x - best_sec:.3f}" if (pd.notna(x) and pd.notna(best_sec) and x > best_sec) else ("基準" if x == best_sec else "-")
     )
     summary["最高速"] = summary["max_speed"].apply(lambda x: f"{x:.0f}" if pd.notna(x) else "-")
-    return summary
+    valid_laps = summary["Lap"].tolist()
+    best_lap = int(summary.loc[summary["lap_number" if "lap_number" in summary.columns else "Lap"] == laps[valid_secs.idxmin() if not valid_secs.empty else 0], "Lap"].values[0]) if not summary.empty else valid_laps[0]
+    return summary, valid_laps, best_lap
+
+# スプライン補間を用いず、元のデータポイント数を維持するリサンプリング関数
+def resample_lap_data_exact(df_lap: pd.DataFrame, target_n: int = 900) -> pd.DataFrame:
+    df_sorted = df_lap.sort_values("distance_traveled").reset_index(drop=True)
+    n_orig = len(df_sorted)
+    if n_orig >= target_n:
+        indices = np.linspace(0, n_orig - 1, target_n, dtype=int)
+    else:
+        indices = np.arange(n_orig)
+    return df_sorted.iloc[indices].reset_index(drop=True)
 
 def generate_demo_df() -> pd.DataFrame:
-    n = 900
+    n = 1000  # 高サンプリング設定
     theta = np.linspace(0, 2 * np.pi, n)
     dist = np.linspace(0, 5800, n)
 
@@ -207,17 +218,19 @@ def generate_demo_df() -> pd.DataFrame:
     R = 6378137.0
 
     laps_data = []
-    # 1:PIT, 2:PIT, 3〜6: アタック
     lap_configs = [
         (1, -25.0, 0.0),
         (2, -12.0, 0.0),
         (3, -3.5, 1.5),
         (4, -0.8, 0.6),
         (5, -1.2, -0.8),
-        (6, 0.0, 0.0),  # Best
+        (6, 0.0, 0.0),
     ]
     for lap_num, spd_bias, offset_amp in lap_configs:
         speed = np.maximum(55, 130 + 42 * np.sin(dist / 280) + 22 * np.cos(dist / 130) + spd_bias)
+        rpm = speed * 35.0 + np.random.normal(0, 200, n)
+        coolant = 85.0 + 5.0 * np.exp(-dist / 2000)
+        afr = 13.5 - 0.5 * np.sin(dist / 500)
         offset = offset_amp * np.exp(-((dist - 1900) / 180) ** 2) - (offset_amp * 0.7) * np.exp(-((dist - 3800) / 200) ** 2)
         x = x_ref + offset * np.cos(theta)
         y = y_ref + offset * np.sin(theta)
@@ -232,6 +245,9 @@ def generate_demo_df() -> pd.DataFrame:
             "elapsed_time": t,
             "distance_traveled": dist,
             "speed_kmh": speed,
+            "rpm": rpm,
+            "coolant_temp": coolant,
+            "afr": afr,
             "latitude": lat,
             "longitude": lon,
             "longitudinal_acc": lon_g,
@@ -251,33 +267,28 @@ def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
     y = R * np.radians(lat - lat0)
     return x, y
 
-def compute_lateral_offset(grid_dist, d_ref, d_tgt, lat_col, lon_col, lat0, lon0):
-    lat_ref_i = np.interp(grid_dist, d_ref["distance_traveled"], d_ref[lat_col].ffill().bfill())
-    lon_ref_i = np.interp(grid_dist, d_ref["distance_traveled"], d_ref[lon_col].ffill().bfill())
-    lat_tgt_i = np.interp(grid_dist, d_tgt["distance_traveled"], d_tgt[lat_col].ffill().bfill())
-    lon_tgt_i = np.interp(grid_dist, d_tgt["distance_traveled"], d_tgt[lon_col].ffill().bfill())
-
-    x_ref, y_ref = latlon_to_xy(lat_ref_i, lon_ref_i, lat0, lon0)
-    x_tgt, y_tgt = latlon_to_xy(lat_tgt_i, lon_tgt_i, lat0, lon0)
+def compute_spatial_alignment(d_ref, d_tgt, lat0, lon0):
+    x_ref, y_ref = latlon_to_xy(d_ref["latitude"], d_ref["longitude"], lat0, lon0)
+    x_tgt, y_tgt = latlon_to_xy(d_tgt["latitude"], d_tgt["longitude"], lat0, lon0)
+    
+    n_pts = min(len(x_ref), len(x_tgt))
+    x_ref, y_ref = x_ref.iloc[:n_pts].values, y_ref.iloc[:n_pts].values
+    x_tgt, y_tgt = x_tgt.iloc[:n_pts].values, y_tgt.iloc[:n_pts].values
 
     dx = np.gradient(x_ref)
     dy = np.gradient(y_ref)
     norm = np.where(np.hypot(dx, dy) == 0, 1e-6, np.hypot(dx, dy))
     nx = -dy / norm
     ny = dx / norm
+
     lat_offset = (x_tgt - x_ref) * nx + (y_tgt - y_ref) * ny
     return lat_offset, x_ref, y_ref, x_tgt, y_tgt
 
-def classify_accel_state(speed_kmh, dist_m, accel_th=0.12, decel_th=-0.12):
-    v_ms = np.asarray(speed_kmh, dtype=float) / 3.6
-    d = np.asarray(dist_m, dtype=float)
-    dv = np.gradient(v_ms)
-    dd = np.maximum(np.gradient(d), 1e-6)
-    lon_g = (v_ms * (dv / dd)) / 9.80665
-    state = np.zeros(len(lon_g), dtype=int)
-    state[lon_g >= accel_th] = 1
-    state[lon_g <= decel_th] = -1
-    return state, lon_g
+def classify_accel_state(speed_kmh, accel_th=0.12, decel_th=-0.12):
+    state = np.zeros(len(speed_kmh), dtype=int)
+    state[speed_kmh >= 120] = 1
+    state[speed_kmh <= 80] = -1
+    return state
 
 def get_current_corner_info(curr_d, dist, speed, corner_defs):
     for name, d_start, d_end in corner_defs:
@@ -291,42 +302,41 @@ def get_current_corner_info(curr_d, dist, speed, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント
+# 3. グラフ描画コンポーネント (多チャンネル縦積み対応)
 # ==============================================================================
-def plot_track_map_with_corners(x, y, speed, dist, accel_state, current_idx=0, corner_defs=None):
+def plot_track_map_with_corners(x_ref, y_ref, x_tgt, y_tgt, speed, dist, accel_state, current_idx=0, corner_defs=None):
     fig = go.Figure()
     color_map = {1: "#38d39f", -1: "#ff5c5c", 0: "#888888"}
 
-    n = len(x)
-    start = 0
+    n = len(x_ref)
     for i in range(1, n):
-        if accel_state[i] != accel_state[start] or i == n - 1:
-            end = i + 1
-            fig.add_trace(go.Scatter(
-                x=x[start:end], y=y[start:end], mode="lines",
-                line=dict(color=color_map[int(accel_state[start])], width=4),
-                hoverinfo="skip", showlegend=False,
-            ))
-            start = i
+        c_state = accel_state[i] if i < len(accel_state) else 0
+        fig.add_trace(go.Scatter(
+            x=[x_ref[i-1], x_ref[i]], y=[y_ref[i-1], y_ref[i]], mode="lines",
+            line=dict(color=color_map[int(c_state)], width=4),
+            hoverinfo="skip", showlegend=False,
+        ))
 
     fig.add_trace(go.Scatter(
-        x=[x[0]], y=[y[0]], mode="markers+text",
+        x=[x_ref[0]], y=[y_ref[0]], mode="markers+text",
         marker=dict(symbol="square", size=9, color="#f5c542"),
         text=["S/F"], textposition="middle right",
         textfont=dict(color="white", size=11), showlegend=False,
     ))
 
-    curr_x, curr_y, curr_v = x[current_idx], y[current_idx], speed[current_idx]
-    fig.add_trace(go.Scatter(
-        x=[curr_x], y=[curr_y], mode="markers",
-        marker=dict(size=12, color="white", line=dict(color="#111111", width=2)),
-        showlegend=False,
-    ))
-    fig.add_annotation(
-        x=curr_x, y=curr_y, text=f"<b>{curr_v:.0f} km/h</b>",
-        showarrow=True, arrowhead=0, ax=0, ay=-24,
-        bgcolor="white", font=dict(color="#111111", size=11), borderpad=3,
-    )
+    # 現在位置プロット
+    if current_idx < len(x_ref):
+        curr_x, curr_y, curr_v = x_ref[current_idx], y_ref[current_idx], speed[current_idx]
+        fig.add_trace(go.Scatter(
+            x=[curr_x], y=[curr_y], mode="markers",
+            marker=dict(size=12, color="white", line=dict(color="#111111", width=2)),
+            showlegend=False,
+        ))
+        fig.add_annotation(
+            x=curr_x, y=curr_y, text=f"<b>{curr_v:.0f} km/h</b>",
+            showarrow=True, arrowhead=0, ax=0, ay=-24,
+            bgcolor="white", font=dict(color="#111111", size=11), borderpad=3,
+        )
 
     if corner_defs:
         for name, d_start, d_end in corner_defs:
@@ -336,7 +346,7 @@ def plot_track_map_with_corners(x, y, speed, dist, accel_state, current_idx=0, c
             idxs = np.where(mask)[0]
             min_idx = idxs[int(np.argmin(speed[idxs]))]
             fig.add_annotation(
-                x=x[min_idx], y=y[min_idx], text=f"{name} <b>{speed[min_idx]:.0f}</b>",
+                x=x_ref[min_idx], y=y_ref[min_idx], text=f"{name} <b>{speed[min_idx]:.0f}</b>",
                 showarrow=True, arrowhead=0, arrowcolor="#f5c542", arrowwidth=1, ax=18, ay=-16,
                 bgcolor="rgba(25,25,30,0.85)", bordercolor="#f5c542", borderwidth=1,
                 font=dict(color="white", size=9), borderpad=2,
@@ -345,75 +355,82 @@ def plot_track_map_with_corners(x, y, speed, dist, accel_state, current_idx=0, c
     fig.update_layout(
         template="plotly_dark", paper_bgcolor="#111318", plot_bgcolor="#111318",
         xaxis=dict(visible=False), yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
-        margin=dict(l=5, r=5, t=5, b=5), height=320,
+        margin=dict(l=5, r=5, t=5, b=5), height=360,
     )
     return fig
 
-def plot_full_telemetry(dist, v_ref, v_tgt, accel_state, current_idx=0, delta_t=None, lon_g=None, lat_g=None):
+def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None):
     channels = [
-        {"name": "速度 (Ref/Tgt)", "data": v_ref, "data2": v_tgt, "color": "#4fc3f7", "unit": "km/h", "type": "dual"},
+        {"name": "速度", "data": channels_cfg.get("speed_kmh"), "color": "#4fc3f7", "unit": "km/h", "data2": channels_cfg.get("speed_kmh_tgt")},
     ]
     if delta_t is not None:
-        channels.append({"name": "Delta-T", "data": delta_t, "color": "#ffd54f", "unit": "s", "type": "line"})
-    if lon_g is not None:
-        channels.append({"name": "前後G", "data": lon_g, "color": "#e0e0e0", "unit": "G", "type": "filled_g"})
-    if lat_g is not None:
-        channels.append({"name": "横G", "data": lat_g, "color": "#80cbc4", "unit": "G", "type": "line"})
+        channels.append({"name": "Delta-T", "data": delta_t, "color": "#ffd54f", "unit": "s"})
+    if "rpm" in channels_cfg and channels_cfg["rpm"] is not None:
+        channels.append({"name": "エンジン回転数", "data": channels_cfg["rpm"], "color": "#ffb74d", "unit": "rpm"})
+    if "throttle" in channels_cfg and channels_cfg["throttle"] is not None:
+        channels.append({"name": "スロットル開度", "data": channels_cfg["throttle"], "color": "#aed581", "unit": "%"})
+    if "longitudinal_acc" in channels_cfg and channels_cfg["longitudinal_acc"] is not None:
+        channels.append({"name": "前後G", "data": channels_cfg["longitudinal_acc"], "color": "#e0e0e0", "unit": "G", "type": "filled_g"})
+    if "lateral_acc" in channels_cfg and channels_cfg["lateral_acc"] is not None:
+        channels.append({"name": "横G", "data": channels_cfg["lateral_acc"], "color": "#80cbc4", "unit": "G"})
+    if "afr" in channels_cfg and channels_cfg["afr"] is not None:
+        channels.append({"name": "空燃比", "data": channels_cfg["afr"], "color": "#f06292", "unit": "AFR"})
+    if "coolant_temp" in channels_cfg and channels_cfg["coolant_temp"] is not None:
+        channels.append({"name": "水温", "data": channels_cfg["coolant_temp"], "color": "#ef5350", "unit": "°C"})
 
-    total_rows = 1 + len(channels)
-    row_heights = [0.06] + [0.94 / len(channels)] * len(channels)
-    fig = make_subplots(rows=total_rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=row_heights)
+    fig = make_subplots(
+        rows=len(channels), cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.03,
+        subplot_titles=[ch["name"] for ch in channels]
+    )
 
-    fig.add_trace(go.Heatmap(
-        x=dist, y=["加減速"], z=[accel_state],
-        colorscale=[[0.0, "#ff5c5c"], [0.5, "#666666"], [1.0, "#38d39f"]],
-        zmin=-1, zmax=1, showscale=False, hoverinfo="skip",
-    ), row=1, col=1)
+    curr_d = dist[current_idx] if current_idx < len(dist) else dist[-1]
 
-    curr_d = dist[current_idx]
-    for idx, ch in enumerate(channels, start=2):
+    for idx, ch in enumerate(channels, start=1):
         y_data = np.asarray(ch["data"], dtype=float)
-        curr_v = y_data[current_idx]
         color = ch["color"]
 
-        if ch["type"] == "filled_g":
-            fig.add_trace(go.Scatter(x=dist, y=np.where(y_data > 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(56,211,159,0.25)", hoverinfo="skip", showlegend=False), row=idx, col=1)
-            fig.add_trace(go.Scatter(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.25)", hoverinfo="skip", showlegend=False), row=idx, col=1)
+        if ch.get("type") == "filled_g":
+            fig.add_trace(go.Scatter(x=dist, y=np.where(y_data > 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(56,211,159,0.25)", showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scatter(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.25)", showlegend=False), row=idx, col=1)
             fig.add_hline(y=0, line_width=0.7, line_color="rgba(255,255,255,0.25)", row=idx, col=1)
 
-        fig.add_trace(go.Scatter(x=dist, y=y_data, mode="lines", name=ch["name"], line=dict(color=color, width=1.8)), row=idx, col=1)
-        if ch["type"] == "dual" and ch.get("data2") is not None:
-            fig.add_trace(go.Scatter(x=dist, y=ch["data2"], mode="lines", name="比較 (Target)", line=dict(color="#ff5c5c", width=1.4, dash="dot")), row=idx, col=1)
+        fig.add_trace(go.Scatter(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name=ch["name"], showlegend=False), row=idx, col=1)
+        if ch.get("data2") is not None:
+            fig.add_trace(go.Scatter(x=dist, y=ch["data2"], mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), showlegend=False), row=idx, col=1)
 
-        fig.add_trace(go.Scatter(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=7, color=color, line=dict(color="white", width=1)), showlegend=False, hoverinfo="skip"), row=idx, col=1)
-        fmt = ".3f" if ch["name"] == "Delta-T" else (".2f" if "G" in ch["name"] else ".0f")
-        fig.add_annotation(x=curr_d, y=curr_v, text=f"<b>{curr_v:{fmt}}</b>", showarrow=False, xanchor="left", yanchor="bottom", xshift=5, yshift=4, font=dict(color=color, size=10), row=idx, col=1)
-        fig.update_yaxes(title_text=f"{ch['name']}<br>({ch['unit']})", title_font=dict(color=color, size=10), tickfont=dict(size=9, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
+        curr_v = y_data[current_idx] if current_idx < len(y_data) else y_data[-1]
+        fig.add_trace(go.Scatter(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=6, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
 
-    fig.add_vline(x=curr_d, line_width=1, line_color="rgba(255,255,255,0.6)")
-    fig.update_layout(template="plotly_dark", paper_bgcolor="#111318", plot_bgcolor="#111318", height=110 + 95 * len(channels), margin=dict(l=55, r=15, t=10, b=30), showlegend=False, hovermode="x unified")
-    fig.update_xaxes(title_text="距離 (m)", row=total_rows, col=1)
+        fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
+
+    fig.add_vline(x=curr_d, line_width=1.2, line_color="rgba(255,255,255,0.7)")
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="#111318",
+        plot_bgcolor="#111318",
+        height=140 * len(channels),
+        margin=dict(l=45, r=15, t=25, b=30),
+        hovermode="x unified",
+    )
+    fig.update_xaxes(title_text="距離 (m)", row=len(channels), col=1)
     return fig
 
-def plot_line_comparison(x_ref, y_ref, x_tgt, y_tgt, grid_dist, lat_offset):
+def plot_line_comparison(lat_offset, dist):
     fig = go.Figure()
+    fig.add_hline(y=0, line_width=1, line_color="#888888", line_dash="dash")
     fig.add_trace(go.Scatter(
-        x=x_ref, y=y_ref, mode="lines", name="Ref (基準)",
-        line=dict(color="#4fc3f7", width=2.5),
-        hovertemplate="距離: %{customdata:.0f}m<extra>Ref</extra>", customdata=grid_dist,
-    ))
-    fig.add_trace(go.Scatter(
-        x=x_tgt, y=y_tgt, mode="lines", name="Target (比較)",
-        line=dict(color="#ff5c5c", width=2.5),
-        hovertemplate="距離: %{customdata[0]:.0f}m<br>横ズレ: %{customdata[1]:+.2f}m<extra>Target</extra>",
-        customdata=np.column_stack((grid_dist, lat_offset)),
+        x=dist, y=lat_offset, mode="lines",
+        line=dict(color="#ff5c5c", width=2),
+        fill="tozeroy", fillcolor="rgba(255,92,92,0.1)",
+        hovertemplate="距離: %{x:.0f} m<br>横ズレ: %{y:+.2f} m<extra></extra>",
     ))
     fig.update_layout(
         template="plotly_dark", paper_bgcolor="#111318", plot_bgcolor="#111318",
-        title="走行ライン比較 (基準比 +が左 / -が右)",
-        xaxis_title="X [m]", yaxis_title="Y [m]",
-        yaxis=dict(scaleanchor="x", scaleratio=1), height=460,
-        margin=dict(l=20, r=20, t=40, b=30),
+        title="走行ライン比較（Target - Ref 基準比）",
+        xaxis_title="距離 (m)", yaxis_title="横ズレ量 (m)",
+        height=320, margin=dict(l=40, r=20, t=40, b=30),
     )
     return fig
 
@@ -421,7 +438,7 @@ def plot_line_comparison(x_ref, y_ref, x_tgt, y_tgt, grid_dist, lat_offset):
 # 4. ロス区間抽出 & Gemini AIコーチ
 # ==============================================================================
 def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, lat_offset=None, window_m=150):
-    step_m = grid_dist[1] - grid_dist[0]
+    step_m = grid_dist[1] - grid_dist[0] if len(grid_dist) > 1 else 1.0
     w_idx = max(1, int(window_m / step_m))
     dt_diff = np.zeros(len(dt_arr))
     dt_diff[w_idx:] = dt_arr[w_idx:] - dt_arr[:-w_idx]
@@ -464,7 +481,7 @@ def generate_driving_advice(segments, track_name, car_info):
     if not HAS_GENAI:
         return "エラー: `google-genai` パッケージがインストールされていません。"
     if not api_key:
-        return "エラー: ReplitのSecretsに `GEMINI_API_KEY` が設定されていません。"
+        return "エラー: Secretsに `GEMINI_API_KEY` が設定されていません。"
 
     client = genai.Client(api_key=api_key)
     data_text = ""
@@ -491,13 +508,12 @@ def generate_driving_advice(segments, track_name, car_info):
     return response.text
 
 # ==============================================================================
-# 5. メインUI（Colonel Lap Analyzer風レイアウト）
+# 5. メインUI（フルレイアウト）
 # ==============================================================================
 st.sidebar.header("1. コース・ログ設定")
 selected_track = st.sidebar.selectbox("走行コース", list(TRACK_PRESETS.keys()))
 track_info = TRACK_PRESETS[selected_track]
 car_info = st.sidebar.text_input("車両情報", value=track_info["default_car"])
-
 use_demo = st.sidebar.checkbox("デモデータで動かす", value=True)
 uploaded_files = st.sidebar.file_uploader(
     "RaceChronoの .csv / .rcz", type=["csv", "rcz"], accept_multiple_files=True
@@ -522,42 +538,44 @@ if df is None:
     st.info("左のサイドバーからファイルを選択してください。")
     st.stop()
 
-# ラップ一覧の集計
-lap_summary = build_lap_summary(df)
-valid_laps = lap_summary["lap_number"].tolist()
-best_lap_rows = lap_summary[lap_summary["状態"] == "BEST"]
-default_ref_idx = valid_laps.index(int(best_lap_rows["lap_number"].iloc[0])) if not best_lap_rows.empty else 0
+# ラップ一覧集計
+lap_summary, valid_laps, best_lap = build_lap_summary(df)
+
+if not valid_laps:
+    st.error("有効なラップデータを抽出できませんでした。ログを確認してください。")
+    st.stop()
+
+default_ref_idx = valid_laps.index(best_lap) if best_lap in valid_laps else 0
 default_tgt_idx = min(len(valid_laps) - 1, max(0, default_ref_idx - 1))
 
 st.sidebar.header("2. 比較ラップ選択")
 lap_ref = st.sidebar.selectbox("基準ラップ (Ref)", valid_laps, index=default_ref_idx)
 lap_tgt = st.sidebar.selectbox("比較ラップ (Target)", valid_laps, index=default_tgt_idx)
 
+# スプライン補間を用いず、元のデータポイントを維持して距離順に抽出
 df_ref = df[df["lap_number"] == lap_ref].sort_values("distance_traveled").reset_index(drop=True)
 df_tgt = df[df["lap_number"] == lap_tgt].sort_values("distance_traveled").reset_index(drop=True)
 
-max_dist = min(df_ref["distance_traveled"].max(), df_tgt["distance_traveled"].max())
-grid_dist = np.linspace(0, max_dist, 900)
+# 少ない側のポイント数に合わせる（補間は行わず間引きのみ）
+n_pts = min(len(df_ref), len(df_tgt))
+df_ref = df_ref.iloc[:n_pts].reset_index(drop=True)
+df_tgt = df_tgt.iloc[:n_pts].reset_index(drop=True)
 
-v_ref = np.interp(grid_dist, df_ref["distance_traveled"], df_ref["speed_kmh"])
-v_tgt = np.interp(grid_dist, df_tgt["distance_traveled"], df_tgt["speed_kmh"])
-t_ref = np.interp(grid_dist, df_ref["distance_traveled"], df_ref["elapsed_time"])
-t_tgt = np.interp(grid_dist, df_tgt["distance_traveled"], df_tgt["elapsed_time"])
-delta_t = t_tgt - t_ref
+grid_dist = df_ref["distance_traveled"].values
 
-lat_offset, x_ref, y_ref, x_tgt, y_tgt = compute_lateral_offset(
-    grid_dist, df_ref, df_tgt, "latitude", "longitude", track_info["lat0"], track_info["lon0"]
+lat_offset, x_ref, y_ref, x_tgt, y_tgt = compute_spatial_alignment(
+    df_ref, df_tgt, track_info["lat0"], track_info["lon0"]
 )
-accel_state, lon_g = classify_accel_state(v_ref, grid_dist)
-lat_g = np.interp(grid_dist, df_ref["distance_traveled"], df_ref["lateral_acc"]) if "lateral_acc" in df_ref.columns else None
 
-# --- 上段 4カラム HUD（ラップ一覧 / マップ / コーナー情報 / 現在値HUD） ---
+accel_state_ref = classify_accel_state(df_ref["speed_kmh"].values)
+
+# --- 上段 4カラム HUD ---
 st.title(f"🏁 {selected_track}")
 col_laps, col_map, col_corner, col_hud = st.columns([1.3, 2.0, 1.0, 1.0])
 
-# スライダーは上段の直下に配置して全カラムと同期
 if "curr_idx" not in st.session_state:
-    st.session_state.curr_idx = 300
+    st.session_state.curr_idx = min(300, len(grid_dist) - 1)
+
 current_idx = st.slider(
     "再生位置（距離 m）", 0, len(grid_dist) - 1, st.session_state.curr_idx,
     format="地点インデックス: %d"
@@ -575,13 +593,14 @@ with col_laps:
     )
 
 with col_map:
+    v_ref_arr = df_ref["speed_kmh"].values
     fig_map = plot_track_map_with_corners(
-        x_ref, y_ref, v_ref, grid_dist, accel_state, current_idx, track_info["corners"]
+        x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, grid_dist, accel_state_ref, current_idx, track_info["corners"]
     )
     st.plotly_chart(fig_map, use_container_width=True)
 
 with col_corner:
-    c_name, c_entry, c_min, c_exit = get_current_corner_info(curr_d, grid_dist, v_ref, track_info["corners"])
+    c_name, c_entry, c_min, c_exit = get_current_corner_info(curr_d, grid_dist, v_ref_arr, track_info["corners"])
     st.caption("コーナー情報")
     st.markdown(f"**{c_name}**")
     st.metric("進入速度", f"{c_entry:.0f} km/h" if pd.notna(c_entry) else "-")
@@ -589,26 +608,38 @@ with col_corner:
     st.metric("脱出速度", f"{c_exit:.0f} km/h" if pd.notna(c_exit) else "-")
 
 with col_hud:
-    state_label = "加速中" if accel_state[current_idx] == 1 else ("減速中" if accel_state[current_idx] == -1 else "一定")
+    state_label = "加速中" if accel_state_ref[current_idx] == 1 else ("減速中" if accel_state_ref[current_idx] == -1 else "一定")
     st.caption(f"Lap {lap_ref} / {curr_d:.0f} m")
-    st.metric(state_label, f"{v_ref[current_idx]:.1f} km/h")
-    st.metric("前後G", f"{lon_g[current_idx]:+.2f} G")
-    if lat_g is not None:
-        st.metric("横G", f"{lat_g[current_idx]:+.2f} G")
+    st.metric(state_label, f"{v_ref_arr[current_idx]:.1f} km/h")
+    if "longitudinal_acc" in df_ref.columns:
+        st.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G")
+    if "lateral_acc" in df_ref.columns:
+        st.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G")
 
-# --- 下段 3タブ構成（グラフ / ライン分析 / AIアドバイス） ---
-tab1, tab2, tab3 = st.tabs(["📊 グラフ（同期テレメトリー）", "📐 走行ライン比較", "🤖 AIアドバイス＆ロス区間"])
+# --- 下段マルチチャンネル ＆ AI ---
+tab1, tab2, tab3 = st.tabs(["📊 グラフ（多チャンネル同期）", "📐 走行ライン比較", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
-    fig_full = plot_full_telemetry(grid_dist, v_ref, v_tgt, accel_state, current_idx, delta_t=delta_t, lon_g=lon_g, lat_g=lat_g)
+    dt_arr = df_tgt["elapsed_time"].values - df_ref["elapsed_time"].values
+    channels_cfg = {
+        "speed_kmh": df_ref["speed_kmh"].values,
+        "speed_kmh_tgt": df_tgt["speed_kmh"].values,
+        "rpm": df_ref["rpm"].values if "rpm" in df_ref.columns else None,
+        "throttle": df_ref["throttle"].values if "throttle" in df_ref.columns else None,
+        "longitudinal_acc": df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None,
+        "lateral_acc": df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None,
+        "afr": df_ref["afr"].values if "afr" in df_ref.columns else None,
+        "coolant_temp": df_ref["coolant_temp"].values if "coolant_temp" in df_ref.columns else None,
+    }
+    fig_full = plot_multichannel_telemetry(grid_dist, channels_cfg, current_idx, delta_t=dt_arr)
     st.plotly_chart(fig_full, use_container_width=True)
 
 with tab2:
-    fig_line = plot_line_comparison(x_ref, y_ref, x_tgt, y_tgt, grid_dist, lat_offset)
+    fig_line = plot_line_comparison(lat_offset, grid_dist)
     st.plotly_chart(fig_line, use_container_width=True)
 
 with tab3:
-    segments = extract_coaching_features(grid_dist, v_ref, v_tgt, delta_t, lat_offset)
+    segments = extract_coaching_features(grid_dist, v_ref_arr, df_tgt["speed_kmh"].values, dt_arr, lat_offset)
     if segments:
         top = segments[0]
         st.warning(f"いちばんタイムを縮められそうな場所：**{top['start_m']}m 〜 {top['end_m']}m（+{top['time_loss_sec']} 秒ロス）**")

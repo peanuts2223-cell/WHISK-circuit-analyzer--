@@ -378,7 +378,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（全幅大マップ ＋ 滑らかなブラウザ完結アニメーション）
+# 3. グラフ描画コンポーネント（全幅大マップ ＋ YouTube風レンジスライダー付きグラフ）
 # ==============================================================================
 def plot_track_map_with_corners(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
@@ -580,15 +580,30 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
 
     fig.add_vline(x=curr_d, line_width=1.4, line_color="rgba(255,255,255,0.85)")
+
+    # 最下段のX軸に YouTube のような横スライドバー（rangeslider）を追加
+    last_row = len(channels)
+    fig.update_xaxes(
+        title_text="距離 (m)",
+        row=last_row, col=1,
+        rangeslider=dict(
+            visible=True,
+            thickness=0.06,
+            bgcolor="#1a1d24",
+            bordercolor="#444b5a",
+            borderwidth=1,
+        ),
+    )
+
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#111318",
         plot_bgcolor="#111318",
-        height=135 * len(channels),
-        margin=dict(l=45, r=15, t=25, b=30),
+        height=135 * len(channels) + 70,
+        margin=dict(l=45, r=15, t=25, b=40),
         hovermode="x unified",
+        dragmode="pan",
     )
-    fig.update_xaxes(title_text="距離 (m)", row=len(channels), col=1)
     return fig
 
 # ==============================================================================

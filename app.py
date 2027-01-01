@@ -375,7 +375,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（通常速度1xアニメーション ＋ 軽量化）
+# 3. グラフ描画コンポーネント（滑らか再生 ＋ 全チャンネル重ね描き）
 # ==============================================================================
 def plot_track_map_with_corners(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, elapsed_time_ref, dist, accel_state,
@@ -452,7 +452,8 @@ def plot_track_map_with_corners(
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    n_frames = 60
+    # フレーム数を240に増やし、線形補間（transition）でカクつきを解消
+    n_frames = 240
     frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
     frames = [
         go.Frame(
@@ -474,8 +475,10 @@ def plot_track_map_with_corners(
     else:
         total_lap_sec = 120.0
 
-    dur_1x_ms = int((total_lap_sec * 1000.0) / max(1, len(frame_indices)))
-    dur_2x_ms = max(50, dur_1x_ms // 2)
+    dur_1x_ms = max(80, int((total_lap_sec * 1000.0) / max(1, len(frame_indices))))
+    dur_2x_ms = max(40, dur_1x_ms // 2)
+    trans_1x_ms = int(dur_1x_ms * 0.9)
+    trans_2x_ms = int(dur_2x_ms * 0.9)
 
     fig.update_layout(
         template="plotly_dark",
@@ -500,7 +503,7 @@ def plot_track_map_with_corners(
                     args=[None, {
                         "frame": {"duration": dur_1x_ms, "redraw": False},
                         "fromcurrent": True,
-                        "transition": {"duration": 0},
+                        "transition": {"duration": trans_1x_ms, "easing": "linear"},
                     }],
                 ),
                 dict(
@@ -509,7 +512,7 @@ def plot_track_map_with_corners(
                     args=[None, {
                         "frame": {"duration": dur_2x_ms, "redraw": False},
                         "fromcurrent": True,
-                        "transition": {"duration": 0},
+                        "transition": {"duration": trans_2x_ms, "easing": "linear"},
                     }],
                 ),
                 dict(
@@ -548,22 +551,22 @@ def plot_track_map_with_corners(
 
 def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None):
     channels = [
-        {"name": "速度 (青:基準 / 赤点線:比較)", "data": channels_cfg.get("speed_kmh"), "color": "#4fc3f7", "unit": "km/h", "data2": channels_cfg.get("speed_kmh_tgt")},
+        {"name": "速度 (実線:表示中 / 赤点線:比較中)", "data": channels_cfg.get("speed_kmh"), "data2": channels_cfg.get("speed_kmh_tgt"), "color": "#4fc3f7", "unit": "km/h"},
     ]
     if delta_t is not None:
-        channels.append({"name": "Delta-T (比較 - 基準)", "data": delta_t, "color": "#ffd54f", "unit": "s"})
-    if "rpm" in channels_cfg and channels_cfg["rpm"] is not None:
-        channels.append({"name": "エンジン回転数", "data": channels_cfg["rpm"], "color": "#ffb74d", "unit": "rpm"})
-    if "throttle" in channels_cfg and channels_cfg["throttle"] is not None:
-        channels.append({"name": "スロットル開度", "data": channels_cfg["throttle"], "color": "#aed581", "unit": "%"})
-    if "longitudinal_acc" in channels_cfg and channels_cfg["longitudinal_acc"] is not None:
-        channels.append({"name": "前後G", "data": channels_cfg["longitudinal_acc"], "color": "#e0e0e0", "unit": "G", "type": "filled_g"})
-    if "lateral_acc" in channels_cfg and channels_cfg["lateral_acc"] is not None:
-        channels.append({"name": "横G", "data": channels_cfg["lateral_acc"], "color": "#80cbc4", "unit": "G"})
-    if "afr" in channels_cfg and channels_cfg["afr"] is not None:
-        channels.append({"name": "空燃比", "data": channels_cfg["afr"], "color": "#f06292", "unit": "AFR"})
-    if "coolant_temp" in channels_cfg and channels_cfg["coolant_temp"] is not None:
-        channels.append({"name": "水温", "data": channels_cfg["coolant_temp"], "color": "#ef5350", "unit": "°C"})
+        channels.append({"name": "Delta-T (比較 - 表示)", "data": delta_t, "data2": None, "color": "#ffd54f", "unit": "s"})
+    if channels_cfg.get("rpm") is not None:
+        channels.append({"name": "エンジン回転数", "data": channels_cfg["rpm"], "data2": channels_cfg.get("rpm_tgt"), "color": "#ffb74d", "unit": "rpm"})
+    if channels_cfg.get("throttle") is not None:
+        channels.append({"name": "スロットル開度", "data": channels_cfg["throttle"], "data2": channels_cfg.get("throttle_tgt"), "color": "#aed581", "unit": "%"})
+    if channels_cfg.get("longitudinal_acc") is not None:
+        channels.append({"name": "前後G", "data": channels_cfg["longitudinal_acc"], "data2": channels_cfg.get("longitudinal_acc_tgt"), "color": "#e0e0e0", "unit": "G", "type": "filled_g"})
+    if channels_cfg.get("lateral_acc") is not None:
+        channels.append({"name": "横G", "data": channels_cfg["lateral_acc"], "data2": channels_cfg.get("lateral_acc_tgt"), "color": "#80cbc4", "unit": "G"})
+    if channels_cfg.get("afr") is not None:
+        channels.append({"name": "空燃比", "data": channels_cfg["afr"], "data2": channels_cfg.get("afr_tgt"), "color": "#f06292", "unit": "AFR"})
+    if channels_cfg.get("coolant_temp") is not None:
+        channels.append({"name": "水温", "data": channels_cfg["coolant_temp"], "data2": channels_cfg.get("coolant_temp_tgt"), "color": "#ef5350", "unit": "°C"})
 
     fig = make_subplots(
         rows=len(channels), cols=1,
@@ -579,13 +582,17 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         color = ch["color"]
 
         if ch.get("type") == "filled_g":
-            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data > 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(56,211,159,0.25)", showlegend=False), row=idx, col=1)
-            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.25)", showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data > 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(56,211,159,0.20)", showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.20)", showlegend=False), row=idx, col=1)
             fig.add_hline(y=0, line_width=0.7, line_color="rgba(255,255,255,0.25)", row=idx, col=1)
 
-        fig.add_trace(go.Scattergl(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name=ch["name"], showlegend=False), row=idx, col=1)
+        # 表示中データ（Ref：実線）
+        fig.add_trace(go.Scattergl(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name="表示中", showlegend=False), row=idx, col=1)
+
+        # 比較中データ（Target：赤点線）を重ね描き
         if ch.get("data2") is not None:
-            fig.add_trace(go.Scattergl(x=dist, y=ch["data2"], mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), showlegend=False), row=idx, col=1)
+            y_data2 = np.asarray(ch["data2"], dtype=float)
+            fig.add_trace(go.Scattergl(x=dist, y=y_data2, mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), name="比較中", showlegend=False), row=idx, col=1)
 
         curr_v = y_data[current_idx] if current_idx < len(y_data) else y_data[-1]
         fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=6, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
@@ -597,7 +604,7 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         template="plotly_dark",
         paper_bgcolor="#111318",
         plot_bgcolor="#111318",
-        height=130 * len(channels),
+        height=135 * len(channels),
         margin=dict(l=45, r=15, t=25, b=30),
         hovermode="x unified",
     )
@@ -753,7 +760,7 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（エラー修正済み ＋ 1回読込 ＋ 双方向同期 ＋ 不要ラップ非表示 ＋ 1x再生）
+# 5. メインUI（エラー修正済み ＋ 1回読込 ＋ 双方向同期 ＋ 不要ラップ非表示 ＋ 滑らか再生）
 # ==============================================================================
 def sync_ref_from_sidebar():
     st.session_state.ref_id = st.session_state.sidebar_ref
@@ -966,11 +973,17 @@ with tab1:
         "speed_kmh": v_ref_arr,
         "speed_kmh_tgt": v_tgt_arr,
         "rpm": df_ref["rpm"].values if "rpm" in df_ref.columns else None,
+        "rpm_tgt": df_tgt["rpm"].values if "rpm" in df_tgt.columns else None,
         "throttle": df_ref["throttle"].values if "throttle" in df_ref.columns else None,
+        "throttle_tgt": df_tgt["throttle"].values if "throttle" in df_tgt.columns else None,
         "longitudinal_acc": df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None,
+        "longitudinal_acc_tgt": df_tgt["longitudinal_acc"].values if "longitudinal_acc" in df_tgt.columns else None,
         "lateral_acc": df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None,
+        "lateral_acc_tgt": df_tgt["lateral_acc"].values if "lateral_acc" in df_tgt.columns else None,
         "afr": df_ref["afr"].values if "afr" in df_ref.columns else None,
+        "afr_tgt": df_tgt["afr"].values if "afr" in df_tgt.columns else None,
         "coolant_temp": df_ref["coolant_temp"].values if "coolant_temp" in df_ref.columns else None,
+        "coolant_temp_tgt": df_tgt["coolant_temp"].values if "coolant_temp" in df_tgt.columns else None,
     }
     fig_full = plot_multichannel_telemetry(grid_dist, channels_cfg, current_idx, delta_t=dt_arr)
     st.plotly_chart(fig_full, use_container_width=True)

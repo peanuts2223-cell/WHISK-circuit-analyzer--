@@ -385,7 +385,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（航空写真ミニマップ＋メインマップ＋多チャンネル）
+# 3. グラフ描画コンポーネント（ミニマップ＋メインマップ＋多チャンネル）
 # ==============================================================================
 def plot_mini_track_map_satellite(x_ref, y_ref, current_idx=0):
     fig = go.Figure()
@@ -410,9 +410,7 @@ def plot_mini_track_map_satellite(x_ref, y_ref, current_idx=0):
     fig.update_layout(
         mapbox=dict(
             style="open-street-map",
-            style="stamen-terrain",
-            style="carto-darkmatter",
-            center=dict(lon=np.mean(x_ref), lat=np.mean(y_ref)),
+            center=dict(lon=float(np.mean(x_ref)), lat=float(np.mean(y_ref))),
             zoom=13,
         ),
         paper_bgcolor="rgba(0,0,0,0)",
@@ -529,7 +527,6 @@ def plot_track_map_satellite(
     fig.update_layout(
         mapbox=dict(
             style="open-street-map",
-            style="carto-darkmatter",
             center=dict(lon=float(np.mean(lon_ref)), lat=float(np.mean(lat_ref))),
             zoom=13,
         ),
@@ -1077,8 +1074,7 @@ lap_tgt_num = int(tgt_lap_str)
     tgt_dist_offset=tgt_dist_offset,
 )
 
-lat_ref = lat0_ref = None
-lon_ref = lon0_ref = df_ref["longitude"].values
+lon_ref = df_ref["longitude"].values
 lat_tgt = df_tgt["latitude"].values
 lon_tgt = df_tgt["longitude"].values
 lat_ref = df_ref["latitude"].values

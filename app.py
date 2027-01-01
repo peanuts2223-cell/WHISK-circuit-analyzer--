@@ -20,7 +20,7 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# コースプリセット（位置情報＆主要コーナー定義）
+# コースプリセット（位置情報＆主要コーナー＆ストレート区間定義）
 # ==============================================================================
 TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
@@ -40,6 +40,10 @@ TRACK_PRESETS = {
             ("130R", 4400, 4680),
             ("シケイン", 5000, 5350),
         ],
+        "straights": [
+            ("ホームストレート", 0, 580),
+            ("西ストレート", 4050, 4400),
+        ],
     },
     "富士スピードウェイ（レーシングコース）": {
         "lat0": 35.3725,
@@ -51,6 +55,9 @@ TRACK_PRESETS = {
             ("100R", 2300, 2700),
             ("アドバン", 2800, 3150),
             ("ダンロップ", 3400, 3750),
+        ],
+        "straights": [
+            ("ホームストレート", 0, 1150),
         ],
     },
     "筑波サーキット（TC2000）": {
@@ -64,12 +71,16 @@ TRACK_PRESETS = {
             ("2ヘアピン", 1350, 1580),
             ("最終コーナー", 1750, 2020),
         ],
+        "straights": [
+            ("バックストレート", 1580, 1750),
+        ],
     },
     "その他・フリー設定": {
         "lat0": 34.8433,
         "lon0": 136.5388,
         "default_car": "スポーツカー",
         "corners": [],
+        "straights": [],
     },
 }
 
@@ -193,10 +204,12 @@ def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[int], int]:
     )
     summary["最高速"] = summary["max_speed"].apply(lambda x: f"{x:.0f}" if pd.notna(x) else "-")
     valid_laps = summary["Lap"].tolist()
-    best_lap = int(summary.loc[summary["lap_number" if "lap_number" in summary.columns else "Lap"] == laps[valid_secs.idxmin() if not valid_secs.empty else 0], "Lap"].values[0]) if not summary.empty else valid_laps[0]
+    if not valid_secs.empty:
+        best_lap = int(summary.loc[valid_secs.idxmin(), "Lap"])
+    else:
+        best_lap = valid_laps[0]
     return summary, valid_laps, best_lap
 
-# スプライン補間を用いず、元のデータポイント数を維持するリサンプリング関数
 def resample_lap_data_exact(df_lap: pd.DataFrame, target_n: int = 900) -> pd.DataFrame:
     df_sorted = df_lap.sort_values("distance_traveled").reset_index(drop=True)
     n_orig = len(df_sorted)
@@ -207,7 +220,7 @@ def resample_lap_data_exact(df_lap: pd.DataFrame, target_n: int = 900) -> pd.Dat
     return df_sorted.iloc[indices].reset_index(drop=True)
 
 def generate_demo_df() -> pd.DataFrame:
-    n = 1000  # 高サンプリング設定
+    n = 1000
     theta = np.linspace(0, 2 * np.pi, n)
     dist = np.linspace(0, 5800, n)
 
@@ -256,7 +269,7 @@ def generate_demo_df() -> pd.DataFrame:
     return pd.concat(laps_data, ignore_index=True)
 
 # ==============================================================================
-# 2. 座標変換 & 横ズレ解析
+# 2. 座標変換 & 横ズレ解析（緯度の余弦補正でコース形状を維持）
 # ==============================================================================
 def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
     lat = np.asarray(lat, dtype=float)
@@ -270,9 +283,8 @@ def latlon_to_xy(lat, lon, lat0=34.8433, lon0=136.5388):
 def compute_spatial_alignment(d_ref, d_tgt, lat0, lon0):
     x_ref, y_ref = latlon_to_xy(d_ref["latitude"], d_ref["longitude"], lat0, lon0)
     x_tgt, y_tgt = latlon_to_xy(d_tgt["latitude"], d_tgt["longitude"], lat0, lon0)
-    
+
     n_pts = min(len(x_ref), len(x_tgt))
-    # NumPy配列に対してインデックス数値指定でスライディング
     x_ref, y_ref = x_ref[:n_pts], y_ref[:n_pts]
     x_tgt, y_tgt = x_tgt[:n_pts], y_tgt[:n_pts]
 
@@ -313,7 +325,7 @@ def plot_track_map_with_corners(x_ref, y_ref, x_tgt, y_tgt, speed, dist, accel_s
     for i in range(1, n):
         c_state = accel_state[i] if i < len(accel_state) else 0
         fig.add_trace(go.Scatter(
-            x=[x_ref[i-1], x_ref[i]], y=[y_ref[i-1], y_ref[i]], mode="lines",
+            x=[x_ref[i - 1], x_ref[i]], y=[y_ref[i - 1], y_ref[i]], mode="lines",
             line=dict(color=color_map[int(c_state)], width=4),
             hoverinfo="skip", showlegend=False,
         ))
@@ -325,7 +337,6 @@ def plot_track_map_with_corners(x_ref, y_ref, x_tgt, y_tgt, speed, dist, accel_s
         textfont=dict(color="white", size=11), showlegend=False,
     ))
 
-    # 現在位置プロット
     if current_idx < len(x_ref):
         curr_x, curr_y, curr_v = x_ref[current_idx], y_ref[current_idx], speed[current_idx]
         fig.add_trace(go.Scatter(
@@ -383,7 +394,7 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         rows=len(channels), cols=1,
         shared_xaxes=True,
         vertical_spacing=0.03,
-        subplot_titles=[ch["name"] for ch in channels]
+        subplot_titles=[ch["name"] for ch in channels],
     )
 
     curr_d = dist[current_idx] if current_idx < len(dist) else dist[-1]
@@ -436,8 +447,35 @@ def plot_line_comparison(lat_offset, dist):
     return fig
 
 # ==============================================================================
-# 4. ロス区間抽出 & Gemini AIコーチ
+# 4. ストレート加速分析・ロス区間抽出 & Gemini AIコーチ
 # ==============================================================================
+def extract_straight_acceleration(df_lap: pd.DataFrame, straight_defs: list) -> list[dict]:
+    if not straight_defs:
+        return []
+    results = []
+    dist = df_lap["distance_traveled"].values
+    spd = df_lap["speed_kmh"].values
+    t = df_lap["elapsed_time"].values if "elapsed_time" in df_lap.columns else None
+    lon_g = df_lap["longitudinal_acc"].values if "longitudinal_acc" in df_lap.columns else None
+
+    for name, d_start, d_end in straight_defs:
+        mask = (dist >= d_start) & (dist <= d_end)
+        if np.sum(mask) < 3:
+            continue
+        seg_spd = spd[mask]
+        entry_v = float(seg_spd[0])
+        max_v = float(np.max(seg_spd))
+        elapsed = float(t[mask][-1] - t[mask][0]) if t is not None else np.nan
+        avg_g = float(np.nanmean(lon_g[mask])) if lon_g is not None else np.nan
+        results.append({
+            "区間": name,
+            "進入速度(km/h)": round(entry_v, 1),
+            "最高速(km/h)": round(max_v, 1),
+            "所要時間(秒)": round(elapsed, 2) if pd.notna(elapsed) else "-",
+            "平均加速G": round(avg_g, 3) if pd.notna(avg_g) else "-",
+        })
+    return results
+
 def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, lat_offset=None, window_m=150):
     step_m = grid_dist[1] - grid_dist[0] if len(grid_dist) > 1 else 1.0
     w_idx = max(1, int(window_m / step_m))
@@ -477,7 +515,7 @@ def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, lat_offset=None, 
         temp_diff[mask_start:mask_end] = -999.0
     return top_segments
 
-def generate_driving_advice(segments, track_name, car_info):
+def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, car_info):
     api_key = os.environ.get("GEMINI_API_KEY")
     if not HAS_GENAI:
         return "エラー: `google-genai` パッケージがインストールされていません。"
@@ -485,6 +523,20 @@ def generate_driving_advice(segments, track_name, car_info):
         return "エラー: Secretsに `GEMINI_API_KEY` が設定されていません。"
 
     client = genai.Client(api_key=api_key)
+
+    straight_text = ""
+    if straight_ref and straight_tgt:
+        for r, t in zip(straight_ref, straight_tgt):
+            straight_text += (
+                f"- {r['区間']}: "
+                f"進入 {t['進入速度(km/h)']} vs {r['進入速度(km/h)']} km/h / "
+                f"最高速 {t['最高速(km/h)']} vs {r['最高速(km/h)']} km/h / "
+                f"所要時間 {t['所要時間(秒)']} vs {r['所要時間(秒)']} 秒 / "
+                f"平均加速G {t['平均加速G']} vs {r['平均加速G']}\n"
+            )
+    else:
+        straight_text = "（定義されたストレート区間なし）\n"
+
     data_text = ""
     for s in segments:
         data_text += (
@@ -503,6 +555,12 @@ def generate_driving_advice(segments, track_name, car_info):
 - 車両: {car_info}
 - 符号はすべて (ターゲット - 基準) です。
 
+【最重要：ストレート区間の加速分析】
+（左がターゲット、右が基準）
+{straight_text}
+※特に立ち上がり速度から最高速への伸び、所要時間、平均加速Gの差に注目し、加速で損をしていないか・シフトタイミングやアクセル全開の遅れがないかを最優先で評価してください。
+
+【タイムロスが大きいワースト区間】
 {data_text}
 """
     response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
@@ -539,7 +597,6 @@ if df is None:
     st.info("左のサイドバーからファイルを選択してください。")
     st.stop()
 
-# ラップ一覧集計
 lap_summary, valid_laps, best_lap = build_lap_summary(df)
 
 if not valid_laps:
@@ -553,11 +610,9 @@ st.sidebar.header("2. 比較ラップ選択")
 lap_ref = st.sidebar.selectbox("基準ラップ (Ref)", valid_laps, index=default_ref_idx)
 lap_tgt = st.sidebar.selectbox("比較ラップ (Target)", valid_laps, index=default_tgt_idx)
 
-# スプライン補間を用いず、元のデータポイントを維持して距離順に抽出
 df_ref = df[df["lap_number"] == lap_ref].sort_values("distance_traveled").reset_index(drop=True)
 df_tgt = df[df["lap_number"] == lap_tgt].sort_values("distance_traveled").reset_index(drop=True)
 
-# 少ない側のポイント数に合わせる（補間は行わず間引きのみ）
 n_pts = min(len(df_ref), len(df_tgt))
 df_ref = df_ref.iloc[:n_pts].reset_index(drop=True)
 df_tgt = df_tgt.iloc[:n_pts].reset_index(drop=True)
@@ -640,6 +695,14 @@ with tab2:
     st.plotly_chart(fig_line, use_container_width=True)
 
 with tab3:
+    straight_defs = track_info.get("straights", [])
+    straight_ref = extract_straight_acceleration(df_ref, straight_defs)
+    straight_tgt = extract_straight_acceleration(df_tgt, straight_defs)
+
+    if straight_ref:
+        st.subheader("ストレート区間 加速比較（基準ラップ）")
+        st.dataframe(pd.DataFrame(straight_ref), hide_index=True, use_container_width=True)
+
     segments = extract_coaching_features(grid_dist, v_ref_arr, df_tgt["speed_kmh"].values, dt_arr, lat_offset)
     if segments:
         top = segments[0]
@@ -648,5 +711,5 @@ with tab3:
 
     if st.button("Gemini AIアドバイスを生成する"):
         with st.spinner("解析中..."):
-            advice = generate_driving_advice(segments, selected_track, car_info)
+            advice = generate_driving_advice(segments, straight_ref, straight_tgt, selected_track, car_info)
             st.markdown(advice)

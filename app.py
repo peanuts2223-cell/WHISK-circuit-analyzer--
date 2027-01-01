@@ -386,12 +386,38 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（細いライン＆航空写真ミニマップ＋高速化）
+# 3. グラフ描画コンポーネント（横長トリミング＆細いライン＋航空写真）
 # ==============================================================================
+def compute_map_zoom_and_center(lon_arr, lat_arr, width_px=1200, height_px=420, pad=1.18):
+    lon_min, lon_max = float(np.nanmin(lon_arr)), float(np.nanmax(lon_arr))
+    lat_min, lat_max = float(np.nanmin(lat_arr)), float(np.nanmax(lat_arr))
+    center_lon = (lon_min + lon_max) / 2.0
+    center_lat = (lat_min + lat_max) / 2.0
+
+    # 経度・緯度スパン（Web Mercator考慮）
+    lon_span = max((lon_max - lon_min) * pad, 1e-4)
+    lat_span = max((lat_max - lat_min) * pad, 1e-4)
+    cos_lat = max(np.cos(np.radians(center_lat)), 0.1)
+
+    zoom_x = np.log2((360.0 * width_px) / (256.0 * lon_span))
+    zoom_y = np.log2((360.0 * height_px) / (256.0 * (lat_span / cos_lat)))
+    zoom = float(np.clip(min(zoom_x, zoom_y), 11.0, 17.0))
+
+    # コースに隣接する範囲だけでパン制限（余計な周辺領域を切り取る）
+    bounds = {
+        "west": lon_min - lon_span * 0.25,
+        "east": lon_max + lon_span * 0.25,
+        "south": lat_min - lat_span * 0.25,
+        "north": lat_max + lat_span * 0.25,
+    }
+    return center_lon, center_lat, zoom, bounds
+
 @st.cache_data(show_spinner=False)
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
+    center_lon, center_lat, zoom, bounds = compute_map_zoom_and_center(
+        lon_ref, lat_ref, width_px=1100, height_px=180, pad=1.15
+    )
     fig = go.Figure()
-    # 航空写真がしっかり見えるよう緑の線を細く調整（width=2）
     fig.add_trace(go.Scattermap(
         mode="lines",
         lon=lon_ref, lat=lat_ref,
@@ -422,8 +448,9 @@ def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
                     ],
                 }
             ],
-            center=dict(lon=float(np.mean(lon_ref)), lat=float(np.mean(lat_ref))),
-            zoom=13,
+            center=dict(lon=center_lon, lat=center_lat),
+            zoom=zoom,
+            bounds=bounds,
         ),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
@@ -436,6 +463,11 @@ def plot_track_map_satellite(
     lat_ref, lon_ref, lat_tgt, lon_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist, accel_state,
     current_idx=0, corner_defs=None, show_tgt_line=True, worst_seg=None
 ):
+    map_height = 420
+    center_lon, center_lat, zoom, bounds = compute_map_zoom_and_center(
+        lon_ref, lat_ref, width_px=1280, height_px=map_height, pad=1.18
+    )
+
     fig = go.Figure()
 
     if worst_seg is not None:
@@ -465,7 +497,6 @@ def plot_track_map_satellite(
             hoverinfo="skip", showlegend=False,
         ))
 
-    # 走行ラインが航空写真を隠さないよう細め（width=2）＆わずかに透過
     fig.add_trace(go.Scattermap(
         mode="lines",
         lon=lon_ref, lat=lat_ref,
@@ -514,7 +545,6 @@ def plot_track_map_satellite(
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    # フレーム数を削減して軽量化（240 -> 120）
     n_frames = 120
     frame_indices = np.linspace(0, len(lon_ref) - 1, min(n_frames, len(lon_ref)), dtype=int).tolist()
     frames = [
@@ -551,17 +581,18 @@ def plot_track_map_satellite(
                     ],
                 }
             ],
-            center=dict(lon=float(np.mean(lon_ref)), lat=float(np.mean(lat_ref))),
-            zoom=13,
+            center=dict(lon=center_lon, lat=center_lat),
+            zoom=zoom,
+            bounds=bounds,
         ),
         template="plotly_dark",
         paper_bgcolor="#111318",
         plot_bgcolor="#111318",
-        margin=dict(l=0, r=0, t=10, b=55),
-        height=720,
+        margin=dict(l=0, r=0, t=6, b=50),
+        height=map_height,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
-            x=0.02, y=-0.01, bgcolor="#1f3b4d", bordercolor="#38d39f",
+            x=0.01, y=-0.02, bgcolor="#1f3b4d", bordercolor="#38d39f",
             font=dict(color="white", size=12),
             buttons=[
                 dict(label="▶ 1x再生", method="animate", args=[None, {"frame": {"duration": dur_1x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_1x_ms, "easing": "linear"}}]),
@@ -570,7 +601,7 @@ def plot_track_map_satellite(
             ],
         )],
         sliders=[dict(
-            active=0, x=0.25, y=-0.01, len=0.73,
+            active=0, x=0.22, y=-0.02, len=0.77,
             bgcolor="#262b36", bordercolor="#444b5a",
             font=dict(color="#aaaaaa", size=9),
             currentvalue=dict(visible=False),
@@ -1173,7 +1204,7 @@ if st.session_state.hidden_laps:
         st.session_state.hidden_laps.clear()
         st.rerun()
 
-# --- 距離の内部状態管理（確認バーは削除済み）---
+# --- 距離の内部状態管理 ---
 max_d_int = int(grid_dist[-1]) if len(grid_dist) > 0 else 100
 if "curr_dist_m" not in st.session_state:
     st.session_state.curr_dist_m = min(600, max_d_int)
@@ -1190,6 +1221,22 @@ st.session_state.curr_dist_m = max(0, min(st.session_state.curr_dist_m, max_d_in
 current_idx = int(np.argmin(np.abs(grid_dist - st.session_state.curr_dist_m)))
 curr_d = grid_dist[current_idx]
 
+dt_arr = df_tgt["elapsed_time"].values - df_ref["elapsed_time"].values
+segments = extract_coaching_features(
+    grid_dist, v_ref_arr, v_tgt_arr, dt_arr, corner_defs=active_corners
+)
+worst_seg = segments[0] if segments else None
+
+# --- 横長トリミング航空写真メインマップ ---
+elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
+fig_map = plot_track_map_satellite(
+    lat_ref, lon_ref, lat_tgt, lon_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
+    grid_dist, accel_state_ref, current_idx, active_corners,
+    worst_seg=worst_seg,
+)
+st.plotly_chart(fig_map, use_container_width=True)
+
+# --- 航空写真の下に配置したコーナーへワンタップ移動ボタン ---
 if active_corners:
     st.caption("コーナーへワンタップ移動（ボトム地点）")
     c_cols = st.columns(min(6, len(active_corners)))
@@ -1205,22 +1252,7 @@ if active_corners:
             st.query_params["d"] = str(jump_d)
             st.rerun()
 
-dt_arr = df_tgt["elapsed_time"].values - df_ref["elapsed_time"].values
-segments = extract_coaching_features(
-    grid_dist, v_ref_arr, v_tgt_arr, dt_arr, corner_defs=active_corners
-)
-worst_seg = segments[0] if segments else None
-
-# --- フルサイズ航空写真メインマップ ---
-elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
-fig_map = plot_track_map_satellite(
-    lat_ref, lon_ref, lat_tgt, lon_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
-    grid_dist, accel_state_ref, current_idx, active_corners,
-    worst_seg=worst_seg,
-)
-st.plotly_chart(fig_map, use_container_width=True)
-
-# --- マップ直下の同期HUD（現在の区間を2段＆大きい文字で表示）---
+# --- 同期HUD（現在の区間を2段＆大きい文字で表示）---
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
     curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
 )
@@ -1248,7 +1280,7 @@ hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "la
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
-    # ミニマップをグラフの直上に隣接配置（航空写真＋細いライン）
+    # ミニマップをグラフの直上に隣接配置（航空写真＋横長トリミング＋細いライン）
     st.plotly_chart(
         plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx),
         use_container_width=True,

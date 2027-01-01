@@ -555,3 +555,6 @@ def guess_opt_col(keywords):
 st.sidebar.header("2. カラム設定")
 col_lap = st.sidebar.selectbox("ラップ番号", cols, index=guess_col(["lap_number", "lap"]))
 col_dist = st.sidebar.
+col_dist = st.sidebar.selectbox(
+    "距離列", cols, index=guess_col(["distance_traveled", "dist"])
+)

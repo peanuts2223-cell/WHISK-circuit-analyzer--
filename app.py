@@ -272,8 +272,9 @@ def compute_spatial_alignment(d_ref, d_tgt, lat0, lon0):
     x_tgt, y_tgt = latlon_to_xy(d_tgt["latitude"], d_tgt["longitude"], lat0, lon0)
     
     n_pts = min(len(x_ref), len(x_tgt))
-    x_ref, y_ref = x_ref.iloc[:n_pts].values, y_ref.iloc[:n_pts].values
-    x_tgt, y_tgt = x_tgt.iloc[:n_pts].values, y_tgt.iloc[:n_pts].values
+    # NumPy配列に対してインデックス数値指定でスライディング
+    x_ref, y_ref = x_ref[:n_pts], y_ref[:n_pts]
+    x_tgt, y_tgt = x_tgt[:n_pts], y_tgt[:n_pts]
 
     dx = np.gradient(x_ref)
     dy = np.gradient(y_ref)

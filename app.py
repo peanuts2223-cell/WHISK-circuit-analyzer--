@@ -84,8 +84,15 @@ TRACK_PRESETS = {
     },
 }
 
+# 読み込み対象の列（ポイント4：不要な列を読み込まない）
+TARGET_COLS = [
+    "timestamp", "lap_number", "elapsed_time", "distance_traveled",
+    "latitude", "longitude", "speed", "lateral_acc", "longitudinal_acc",
+    "combined_acc", "rpm", "throttle", "coolant_temp", "afr",
+]
+
 # ==============================================================================
-# 1. rc_loader & lap_summary: サンプリング維持・データ集計
+# 1. rc_loader & lap_summary: キャッシュ・列絞り込み・float32最適化
 # ==============================================================================
 def format_lap_time(sec: float) -> str:
     if pd.isna(sec) or sec <= 0:
@@ -94,7 +101,7 @@ def format_lap_time(sec: float) -> str:
     s = sec - m * 60
     return f"{m}:{s:06.3f}"
 
-@st.cache_data
+@st.cache_data(show_spinner="CSVを読み込んでいます...")
 def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
     text = file_bytes.decode("utf-8", errors="replace")
     lines = text.splitlines(keepends=True)
@@ -105,31 +112,39 @@ def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
             header_idx = i
             break
 
+    # 必要な列だけを読み込むフィルタ関数（列名揺れ・バックスラッシュ対策付き）
+    target_set = set(TARGET_COLS)
+    def col_filter(col_name: str) -> bool:
+        return col_name.replace("\\_", "_").strip() in target_set
+
     if header_idx is None:
-        df = pd.read_csv(io.StringIO(text), low_memory=False)
+        df = pd.read_csv(io.StringIO(text), usecols=col_filter, low_memory=False)
     else:
         csv_body = "".join([lines[header_idx]] + lines[header_idx + 3 :])
-        df = pd.read_csv(io.StringIO(csv_body), low_memory=False)
+        df = pd.read_csv(io.StringIO(csv_body), usecols=col_filter, low_memory=False)
 
     df.columns = [c.replace("\\_", "_").strip() for c in df.columns]
 
-    num_cols = [
-        "timestamp", "lap_number", "elapsed_time", "distance_traveled",
-        "latitude", "longitude", "speed", "lateral_acc", "longitudinal_acc",
-        "combined_acc", "rpm", "throttle", "coolant_temp", "afr",
-    ]
-    for col in num_cols:
+    # メモリ節約のため float32 にキャスト（緯度経度・時間は精度維持のため float64）
+    float64_cols = {"timestamp", "elapsed_time", "latitude", "longitude"}
+    for col in TARGET_COLS:
         if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+            num_series = pd.to_numeric(df[col], errors="coerce")
+            if col in float64_cols:
+                df[col] = num_series.astype("float64")
+            elif col == "lap_number":
+                df[col] = num_series.fillna(0).astype("int32")
+            else:
+                df[col] = num_series.astype("float32")
 
     if "speed" in df.columns:
         max_spd = df["speed"].max()
         if pd.notna(max_spd) and max_spd < 95:
-            df["speed_kmh"] = df["speed"] * 3.6
+            df["speed_kmh"] = (df["speed"] * 3.6).astype("float32")
         else:
-            df["speed_kmh"] = df["speed"]
+            df["speed_kmh"] = df["speed"].astype("float32")
 
-    if "lap_number" not in df.columns or df["lap_number"].notna().sum() == 0:
+    if "lap_number" not in df.columns or (df["lap_number"] == 0).all():
         df["lap_number"] = 1
 
     return df
@@ -210,15 +225,6 @@ def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[int], int]:
         best_lap = valid_laps[0]
     return summary, valid_laps, best_lap
 
-def resample_lap_data_exact(df_lap: pd.DataFrame, target_n: int = 900) -> pd.DataFrame:
-    df_sorted = df_lap.sort_values("distance_traveled").reset_index(drop=True)
-    n_orig = len(df_sorted)
-    if n_orig >= target_n:
-        indices = np.linspace(0, n_orig - 1, target_n, dtype=int)
-    else:
-        indices = np.arange(n_orig)
-    return df_sorted.iloc[indices].reset_index(drop=True)
-
 def generate_demo_df() -> pd.DataFrame:
     n = 1000
     theta = np.linspace(0, 2 * np.pi, n)
@@ -254,17 +260,17 @@ def generate_demo_df() -> pd.DataFrame:
         lon_g = np.gradient(speed / 3.6) / np.maximum(np.gradient(t), 1e-4) / 9.80665
         lat_g = 0.95 * np.sin(3 * theta) + 0.35 * np.cos(5 * theta)
         laps_data.append(pd.DataFrame({
-            "lap_number": lap_num,
+            "lap_number": np.full(n, lap_num, dtype="int32"),
             "elapsed_time": t,
-            "distance_traveled": dist,
-            "speed_kmh": speed,
-            "rpm": rpm,
-            "coolant_temp": coolant,
-            "afr": afr,
+            "distance_traveled": dist.astype("float32"),
+            "speed_kmh": speed.astype("float32"),
+            "rpm": rpm.astype("float32"),
+            "coolant_temp": coolant.astype("float32"),
+            "afr": afr.astype("float32"),
             "latitude": lat,
             "longitude": lon,
-            "longitudinal_acc": lon_g,
-            "lateral_acc": lat_g,
+            "longitudinal_acc": lon_g.astype("float32"),
+            "lateral_acc": lat_g.astype("float32"),
         }))
     return pd.concat(laps_data, ignore_index=True)
 
@@ -315,22 +321,21 @@ def get_current_corner_info(curr_d, dist, speed, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント (多チャンネル縦積み対応)
+# 3. グラフ描画コンポーネント（ポイント3：go.Scattergl でWebGL高速化）
 # ==============================================================================
 def plot_track_map_with_corners(x_ref, y_ref, x_tgt, y_tgt, speed, dist, accel_state, current_idx=0, corner_defs=None):
     fig = go.Figure()
     color_map = {1: "#38d39f", -1: "#ff5c5c", 0: "#888888"}
 
-    n = len(x_ref)
-    for i in range(1, n):
-        c_state = accel_state[i] if i < len(accel_state) else 0
-        fig.add_trace(go.Scatter(
-            x=[x_ref[i - 1], x_ref[i]], y=[y_ref[i - 1], y_ref[i]], mode="lines",
-            line=dict(color=color_map[int(c_state)], width=4),
-            hoverinfo="skip", showlegend=False,
-        ))
+    # WebGL版 Scattergl で一括描画
+    colors = [color_map[int(s)] for s in accel_state]
+    fig.add_trace(go.Scattergl(
+        x=x_ref, y=y_ref, mode="markers",
+        marker=dict(color=colors, size=4),
+        hoverinfo="skip", showlegend=False,
+    ))
 
-    fig.add_trace(go.Scatter(
+    fig.add_trace(go.Scattergl(
         x=[x_ref[0]], y=[y_ref[0]], mode="markers+text",
         marker=dict(symbol="square", size=9, color="#f5c542"),
         text=["S/F"], textposition="middle right",
@@ -339,7 +344,7 @@ def plot_track_map_with_corners(x_ref, y_ref, x_tgt, y_tgt, speed, dist, accel_s
 
     if current_idx < len(x_ref):
         curr_x, curr_y, curr_v = x_ref[current_idx], y_ref[current_idx], speed[current_idx]
-        fig.add_trace(go.Scatter(
+        fig.add_trace(go.Scattergl(
             x=[curr_x], y=[curr_y], mode="markers",
             marker=dict(size=12, color="white", line=dict(color="#111111", width=2)),
             showlegend=False,
@@ -404,16 +409,16 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         color = ch["color"]
 
         if ch.get("type") == "filled_g":
-            fig.add_trace(go.Scatter(x=dist, y=np.where(y_data > 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(56,211,159,0.25)", showlegend=False), row=idx, col=1)
-            fig.add_trace(go.Scatter(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.25)", showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data > 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(56,211,159,0.25)", showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.25)", showlegend=False), row=idx, col=1)
             fig.add_hline(y=0, line_width=0.7, line_color="rgba(255,255,255,0.25)", row=idx, col=1)
 
-        fig.add_trace(go.Scatter(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name=ch["name"], showlegend=False), row=idx, col=1)
+        fig.add_trace(go.Scattergl(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name=ch["name"], showlegend=False), row=idx, col=1)
         if ch.get("data2") is not None:
-            fig.add_trace(go.Scatter(x=dist, y=ch["data2"], mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scattergl(x=dist, y=ch["data2"], mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), showlegend=False), row=idx, col=1)
 
         curr_v = y_data[current_idx] if current_idx < len(y_data) else y_data[-1]
-        fig.add_trace(go.Scatter(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=6, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
+        fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=6, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
 
         fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
 
@@ -432,7 +437,7 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
 def plot_line_comparison(lat_offset, dist):
     fig = go.Figure()
     fig.add_hline(y=0, line_width=1, line_color="#888888", line_dash="dash")
-    fig.add_trace(go.Scatter(
+    fig.add_trace(go.Scattergl(
         x=dist, y=lat_offset, mode="lines",
         line=dict(color="#ff5c5c", width=2),
         fill="tozeroy", fillcolor="rgba(255,92,92,0.1)",
@@ -567,7 +572,7 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     return response.text
 
 # ==============================================================================
-# 5. メインUI（フルレイアウト）
+# 5. メインUI（横長タイムテーブル＋フルレイアウト）
 # ==============================================================================
 st.sidebar.header("1. コース・ログ設定")
 selected_track = st.sidebar.selectbox("走行コース", list(TRACK_PRESETS.keys()))
@@ -625,9 +630,16 @@ lat_offset, x_ref, y_ref, x_tgt, y_tgt = compute_spatial_alignment(
 
 accel_state_ref = classify_accel_state(df_ref["speed_kmh"].values)
 
-# --- 上段 4カラム HUD ---
+# --- タイトル & 横長タイムテーブル ---
 st.title(f"🏁 {selected_track}")
-col_laps, col_map, col_corner, col_hud = st.columns([1.3, 2.0, 1.0, 1.0])
+
+st.caption("📋 ラップ一覧（自動判定）")
+st.dataframe(
+    lap_summary[["Lap", "状態", "タイム", "ベスト差", "最高速"]],
+    hide_index=True,
+    use_container_width=True,
+    height=180,
+)
 
 if "curr_idx" not in st.session_state:
     st.session_state.curr_idx = min(300, len(grid_dist) - 1)
@@ -639,14 +651,8 @@ current_idx = st.slider(
 st.session_state.curr_idx = current_idx
 curr_d = grid_dist[current_idx]
 
-with col_laps:
-    st.caption("📋 ラップ一覧（自動判定）")
-    st.dataframe(
-        lap_summary[["Lap", "状態", "タイム", "ベスト差", "最高速"]],
-        hide_index=True,
-        use_container_width=True,
-        height=320,
-    )
+# --- 3カラム HUD（マップ ＋ コーナー情報 ＋ 現在地HUD）---
+col_map, col_corner, col_hud = st.columns([2.5, 1.0, 1.0])
 
 with col_map:
     v_ref_arr = df_ref["speed_kmh"].values

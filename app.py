@@ -19,7 +19,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD文字サイズ最適化
 st.markdown(
     """
     <style>
@@ -30,6 +30,24 @@ st.markdown(
         padding-right: 1.5rem;
         max-width: 100%;
     }
+    /* コーナー移動ボタン等の文字が見切れないようにサイズ・余白を調整 */
+    div[data-testid="stButton"] button {
+        font-size: 0.78rem;
+        padding: 0.35rem 0.4rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    /* st.metric の文字が見切れないようにフォントサイズを適正化 */
+    div[data-testid="stMetricValue"] {
+        font-size: 1.35rem;
+    }
+    div[data-testid="stMetricLabel"] {
+        font-size: 0.78rem;
+    }
+    div[data-testid="stMetricDelta"] {
+        font-size: 0.78rem;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -37,7 +55,6 @@ st.markdown(
 
 # ==============================================================================
 # コースプリセット（公式名称・全長に基づくコーナー＆ストレート区間定義）
-# ※curb_colors / curb_sections は航空写真に合わせて調整しやすい構造にしています
 # ==============================================================================
 TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
@@ -403,7 +420,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋GPSオートスケール擬似サーキット）
+# 3. グラフ描画コンポーネント（ミニマップ＋縁石密着＆コーナーズーム擬似サーキット）
 # ==============================================================================
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
@@ -458,12 +475,13 @@ def _smooth_closed_curve(arr, window=5):
 def plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist,
     current_idx=0, corner_defs=None, show_tgt_line=True, show_curbs=True,
-    track_width=12.0, curv_thresh=0.008, worst_seg=None,
-    curb_color_1="#e53935", curb_color_2="#f5f5f5", auto_scale_to_gps=True,
+    track_width=10.0, curv_thresh=0.008, worst_seg=None,
+    curb_color_1="#e53935", curb_color_2="#f5f5f5",
+    auto_scale_to_gps=True, focus_range=None,
 ):
     fig = go.Figure()
 
-    # 基準ラップのGPS座標を滑らかにし、全長・縮尺が実GPSデータと一致する中心線を構築
+    # 基準ラップのGPS座標を滑らかにし、実走行ラインを中心線として法線・曲率を算出
     cx = _smooth_closed_curve(x_ref, window=5)
     cy = _smooth_closed_curve(y_ref, window=5)
     dx = np.gradient(cx)
@@ -475,9 +493,18 @@ def plot_pseudo_circuit_map(
     nx, ny = -ty, tx
     curvature = (dx * ddy - dy * ddx) / (norm ** 3)
 
+    # コーナーではイン側縁石に寄って走行している前提で、中心線オフセットを曲率に応じて自動補正
+    # これにより走行ラインが縁石の近く（クリップ付近）を通るように描写
     hw = track_width / 2.0
-    lx, ly = cx + nx * hw, cy + ny * hw
-    rx, ry = cx - nx * hw, cy - ny * hw
+    if auto_scale_to_gps:
+        curb_hug_shift = np.clip(curvature / max(curv_thresh, 1e-4), -1.0, 1.0) * (hw * 0.55)
+        cx_road = cx - nx * curb_hug_shift
+        cy_road = cy - ny * curb_hug_shift
+    else:
+        cx_road, cy_road = cx, cy
+
+    lx, ly = cx_road + nx * hw, cy_road + ny * hw
+    rx, ry = cx_road - nx * hw, cy_road - ny * hw
 
     # 1) アスファルト路面ポリゴン
     road_x = np.concatenate([lx, rx[::-1], [lx[0]]])
@@ -504,9 +531,9 @@ def plot_pseudo_circuit_map(
         hoverinfo="skip", showlegend=False,
     ))
 
-    # 3) 縁石（GPSの曲率＆サイドバーで指定した2色で描画）
+    # 3) 縁石（GPSの曲率＆サイドバー指定の2色で描画）
     if show_curbs:
-        curb_w = max(1.8, track_width * 0.22)
+        curb_w = max(1.6, track_width * 0.22)
         n = len(cx)
         for side, bx, by, mask in [
             (1, lx, ly, curvature > curv_thresh),
@@ -648,29 +675,33 @@ def plot_pseudo_circuit_map(
     trans_1x_ms = int(dur_1x_ms * 0.9)
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
-    # GPS走行データ＋路面ポリゴンの範囲に自動でフィット（オートスケール）
-    if auto_scale_to_gps:
-        all_x = np.concatenate([x_ref, x_tgt, road_x])
-        all_y = np.concatenate([y_ref, y_tgt, road_y])
+    # コーナージャンプでズーム区間が指定されている場合は該当コーナーを拡大表示
+    if focus_range is not None:
+        x_range, y_range = focus_range
     else:
-        all_x, all_y = road_x, road_y
-
-    x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
-    y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
-    x_pad = max((x_max - x_min) * 0.04, 15.0)
-    y_pad = max((y_max - y_min) * 0.06, 15.0)
+        if auto_scale_to_gps:
+            all_x = np.concatenate([x_ref, x_tgt, road_x])
+            all_y = np.concatenate([y_ref, y_tgt, road_y])
+        else:
+            all_x, all_y = road_x, road_y
+        x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
+        y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
+        x_pad = max((x_max - x_min) * 0.04, 15.0)
+        y_pad = max((y_max - y_min) * 0.06, 15.0)
+        x_range = [x_min - x_pad, x_max + x_pad]
+        y_range = [y_min - y_pad, y_max + y_pad]
 
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#111318",
         plot_bgcolor="#1d2b1d",
         xaxis=dict(
-            range=[x_min - x_pad, x_max + x_pad],
+            range=x_range,
             showgrid=False, zeroline=False, showticklabels=False,
             scaleanchor="y", scaleratio=1, constrain="domain",
         ),
         yaxis=dict(
-            range=[y_min - y_pad, y_max + y_pad],
+            range=y_range,
             showgrid=False, zeroline=False, showticklabels=False,
             constrain="domain",
         ),
@@ -1109,7 +1140,7 @@ if os.path.exists(CACHE_PATH) or os.path.exists(CACHE_PKL_PATH):
             os.remove(CACHE_PATH)
         if os.path.exists(CACHE_PKL_PATH):
             os.remove(CACHE_PKL_PATH)
-        for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "last_upload_sig", "curr_dist_m", "ai_target_mode"]:
+        for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "last_upload_sig", "curr_dist_m", "ai_target_mode", "zoom_corner_idx"]:
             if k in st.session_state:
                 del st.session_state[k]
         if "d" in st.query_params:
@@ -1119,7 +1150,7 @@ if os.path.exists(CACHE_PATH) or os.path.exists(CACHE_PKL_PATH):
 current_upload_sig = tuple((uf.name, uf.size) for uf in uploaded_files) if uploaded_files else ()
 if uploaded_files and st.session_state.get("last_upload_sig") != current_upload_sig:
     st.session_state.last_upload_sig = current_upload_sig
-    for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "curr_dist_m", "ai_target_mode"]:
+    for k in ["ref_id", "tgt_id", "sidebar_ref", "sidebar_tgt", "hidden_laps", "lap_marks", "curr_dist_m", "ai_target_mode", "zoom_corner_idx"]:
         if k in st.session_state:
             del st.session_state[k]
     if "d" in st.query_params:
@@ -1203,8 +1234,8 @@ tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", 
 
 st.sidebar.header("4. 擬似サーキット設定")
 show_curbs = st.sidebar.checkbox("縁石を表示", value=True)
-auto_scale_to_gps = st.sidebar.checkbox("GPSデータに合わせて縮尺を自動調整", value=True)
-track_width_m = st.sidebar.slider("コース幅 (m)", 6.0, 25.0, 12.0, step=1.0)
+auto_scale_to_gps = st.sidebar.checkbox("GPSデータに合わせて縮尺＆縁石位置を自動調整", value=True)
+track_width_m = st.sidebar.slider("コース幅 (m)", 6.0, 25.0, 10.0, step=1.0)
 curv_thresh = st.sidebar.slider("縁石の曲率しきい値", 0.002, 0.020, 0.008, step=0.001, format="%.3f")
 curb_color_1 = st.sidebar.color_picker("縁石カラー1", value="#e53935")
 curb_color_2 = st.sidebar.color_picker("縁石カラー2", value="#f5f5f5")
@@ -1319,6 +1350,20 @@ segments = extract_coaching_features(
 )
 worst_seg = segments[0] if segments else None
 
+# --- コーナージャンプによる拡大範囲の計算 ---
+focus_range = None
+zoom_idx = st.session_state.get("zoom_corner_idx")
+if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
+    _, d_s, d_e = active_corners[zoom_idx]
+    z_mask = (grid_dist >= d_s - 40) & (grid_dist <= d_e + 40)
+    if np.any(z_mask):
+        zx = np.concatenate([x_ref[z_mask], x_tgt[z_mask]])
+        zy = np.concatenate([y_ref[z_mask], y_tgt[z_mask]])
+        zx_min, zx_max = float(np.nanmin(zx)), float(np.nanmax(zx))
+        zy_min, zy_max = float(np.nanmin(zy)), float(np.nanmax(zy))
+        pad = max(zx_max - zx_min, zy_max - zy_min, 60.0) * 0.25
+        focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
+
 # --- 擬似サーキット＋GPSデータ重ね合わせマップ ---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_pseudo_circuit_map(
@@ -1329,13 +1374,20 @@ fig_map = plot_pseudo_circuit_map(
     worst_seg=worst_seg,
     curb_color_1=curb_color_1, curb_color_2=curb_color_2,
     auto_scale_to_gps=auto_scale_to_gps,
+    focus_range=focus_range,
 )
 st.plotly_chart(fig_map, use_container_width=True)
 
-# --- マップ直下のコーナーへワンタップ移動ボタン ---
+# --- マップ直下のコーナーへワンタップ移動＆拡大ボタン ---
 if active_corners:
-    st.caption("コーナーへワンタップ移動（ボトム地点）")
-    c_cols = st.columns(min(6, len(active_corners)))
+    j_head_col1, j_head_col2 = st.columns([4.0, 1.0])
+    j_head_col1.caption("コーナーへワンタップ移動＆拡大（ボトム地点）")
+    if zoom_idx is not None:
+        if j_head_col2.button("全体表示に戻す", key="reset_zoom_btn", use_container_width=True):
+            st.session_state.zoom_corner_idx = None
+            st.rerun()
+
+    c_cols = st.columns(min(5, len(active_corners)))
     for i, (c_label, d_s, d_e) in enumerate(active_corners):
         mask = (grid_dist >= d_s) & (grid_dist <= d_e)
         if not np.any(mask):
@@ -1343,12 +1395,19 @@ if active_corners:
         idxs = np.where(mask)[0]
         min_idx = idxs[int(np.argmin(v_ref_arr[idxs]))]
         jump_d = int(grid_dist[min_idx])
-        if c_cols[i % len(c_cols)].button(c_label, key=f"jump_{i}", use_container_width=True):
+        is_zoomed = (zoom_idx == i)
+        if c_cols[i % len(c_cols)].button(
+            c_label,
+            key=f"jump_{i}",
+            type="primary" if is_zoomed else "secondary",
+            use_container_width=True,
+        ):
             st.session_state.curr_dist_m = jump_d
+            st.session_state.zoom_corner_idx = i
             st.query_params["d"] = str(jump_d)
             st.rerun()
 
-# --- 同期HUD（現在の区間を2段＆大きい文字で表示）---
+# --- 同期HUD（全項目が見切れず綺麗に収まるようサイズ・比率を最適化）---
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
     curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
 )
@@ -1356,14 +1415,14 @@ delta_min = f"{c_min_tgt - c_min_ref:+.1f} km/h" if (pd.notna(c_min_ref) and pd.
 state_label = "加速中" if accel_state_ref[current_idx] == 1 else ("減速中" if accel_state_ref[current_idx] == -1 else "一定")
 dv_now = f"{v_tgt_arr[current_idx] - v_ref_arr[current_idx]:+.1f} km/h"
 
-hud_c1, hud_c2, hud_c3, hud_c4, hud_c5 = st.columns([1.6, 1.0, 1.0, 0.8, 0.8])
+hud_c1, hud_c2, hud_c3, hud_c4, hud_c5 = st.columns([2.0, 1.1, 1.1, 0.9, 0.9])
 with hud_c1:
     st.markdown(
         f"""
         <div style="background-color:#1a1d24; border:1px solid #30363d; border-radius:8px; padding:8px 12px;">
-          <div style="font-size:12px; color:#aaaaaa; margin-bottom:2px;">現在の区間</div>
-          <div style="font-size:22px; font-weight:bold; color:#ffffff; line-height:1.25;">{c_name}</div>
-          <div style="font-size:13px; color:#38d39f; margin-top:2px;">{curr_d:.0f} m</div>
+          <div style="font-size:11px; color:#aaaaaa; margin-bottom:2px;">現在の区間</div>
+          <div style="font-size:17px; font-weight:bold; color:#ffffff; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{c_name}</div>
+          <div style="font-size:12px; color:#38d39f; margin-top:2px;">{curr_d:.0f} m</div>
         </div>
         """,
         unsafe_allow_html=True,

@@ -19,6 +19,22 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# 画面幅いっぱいを使うための余白調整CSS
+st.markdown(
+    """
+    <style>
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 1.5rem;
+        padding-left: 1.5rem;
+        padding-right: 1.5rem;
+        max-width: 100%;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 # ==============================================================================
 # コースプリセット（公式名称・全長に基づくコーナー＆ストレート区間定義）
 # ==============================================================================
@@ -386,9 +402,8 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋擬似サーキット＆GPS重ね書き）
+# 3. グラフ描画コンポーネント（ミニマップ＋画面幅いっぱい横長擬似サーキット）
 # ==============================================================================
-@st.cache_data(show_spinner=False)
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
     fig.add_trace(go.Scattermap(
@@ -631,17 +646,31 @@ def plot_pseudo_circuit_map(
     trans_1x_ms = int(dur_1x_ms * 0.9)
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
+    # コース外周ギリギリまで表示範囲を詰めて画面いっぱいに横長レイアウト
+    x_min, x_max = float(np.nanmin(road_x)), float(np.nanmax(road_x))
+    y_min, y_max = float(np.nanmin(road_y)), float(np.nanmax(road_y))
+    x_pad = max((x_max - x_min) * 0.04, 15.0)
+    y_pad = max((y_max - y_min) * 0.06, 15.0)
+
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#111318",
         plot_bgcolor="#1d2b1d",
-        xaxis=dict(showgrid=False, zeroline=False, showticklabels=False, scaleanchor="y", scaleratio=1),
-        yaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
-        margin=dict(l=0, r=0, t=6, b=50),
-        height=440,
+        xaxis=dict(
+            range=[x_min - x_pad, x_max + x_pad],
+            showgrid=False, zeroline=False, showticklabels=False,
+            scaleanchor="y", scaleratio=1, constrain="domain",
+        ),
+        yaxis=dict(
+            range=[y_min - y_pad, y_max + y_pad],
+            showgrid=False, zeroline=False, showticklabels=False,
+            constrain="domain",
+        ),
+        margin=dict(l=0, r=0, t=0, b=48),
+        height=600,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
-            x=0.01, y=-0.02, bgcolor="#1f3b4d", bordercolor="#38d39f",
+            x=0.01, y=-0.01, bgcolor="#1f3b4d", bordercolor="#38d39f",
             font=dict(color="white", size=12),
             buttons=[
                 dict(label="▶ 1x再生", method="animate", args=[None, {"frame": {"duration": dur_1x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_1x_ms, "easing": "linear"}}]),
@@ -650,7 +679,7 @@ def plot_pseudo_circuit_map(
             ],
         )],
         sliders=[dict(
-            active=0, x=0.22, y=-0.02, len=0.77,
+            active=0, x=0.20, y=-0.01, len=0.79,
             bgcolor="#262b36", bordercolor="#444b5a",
             font=dict(color="#aaaaaa", size=9),
             currentvalue=dict(visible=False),
@@ -1345,17 +1374,17 @@ with tab1:
         "speed_kmh": v_ref_arr,
         "speed_kmh_tgt": v_tgt_arr,
         "rpm": df_ref["rpm"].values if "rpm" in df_ref.columns else None,
-        "rpm_tgt": df_tgt["rpm"].values if "rpm_tgt" in df_tgt.columns else None,
+        "rpm_tgt": df_tgt["rpm"].values if "rpm" in df_tgt.columns else None,
         "throttle": df_ref["throttle"].values if "throttle" in df_ref.columns else None,
-        "throttle_tgt": df_tgt["throttle"].values if "throttle_tgt" in df_tgt.columns else None,
+        "throttle_tgt": df_tgt["throttle"].values if "throttle" in df_tgt.columns else None,
         "longitudinal_acc": df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None,
         "longitudinal_acc_tgt": df_tgt["longitudinal_acc"].values if "longitudinal_acc" in df_tgt.columns else None,
         "lateral_acc": df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None,
         "lateral_acc_tgt": df_tgt["lateral_acc"].values if "lateral_acc" in df_tgt.columns else None,
         "afr": df_ref["afr"].values if "afr" in df_ref.columns else None,
-        "afr_tgt": df_tgt["afr"].values if "afr_tgt" in df_tgt.columns else None,
+        "afr_tgt": df_tgt["afr"].values if "afr" in df_tgt.columns else None,
         "coolant_temp": df_ref["coolant_temp"].values if "coolant_temp" in df_ref.columns else None,
-        "coolant_temp_tgt": df_tgt["coolant_temp"].values if "coolant_temp_tgt" in df_tgt.columns else None,
+        "coolant_temp_tgt": df_tgt["coolant_temp"].values if "coolant_temp" in df_tgt.columns else None,
     }
     fig_full = plot_multichannel_telemetry(grid_dist, channels_cfg, current_idx, delta_t=dt_arr)
     st.plotly_chart(fig_full, use_container_width=True)

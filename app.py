@@ -197,11 +197,11 @@ st.markdown(
 )
 
 # ==============================================================================
-# ロゴ読み込みヘルパー（ローカルファイル検出 ＋ サイドバーからのアップロード対応）
+# ロゴ読み込みヘルパー（差し替えロゴ最優先 ＋ サイドバーからのアップロード対応）
 # ==============================================================================
 LOGO_CANDIDATES = [
-    "whisk_logo.jpg", "whisk_logo.jpeg", "whisk_logo.png",
-    "assets/whisk_logo.jpg", "assets/whisk_logo.png",
+    "whisk_logo_3.jpg", "whisk_logo.jpg", "whisk_logo.jpeg", "whisk_logo.png",
+    "assets/whisk_logo_3.jpg", "assets/whisk_logo.jpg", "assets/whisk_logo.png",
 ]
 
 def get_logo_path() -> str | None:
@@ -379,7 +379,7 @@ def render_speed_hud_card(title: str, value_str: str, dv: float | None = None, s
     )
 
 # ==============================================================================
-# 1. rc_loader & lap_summary: キャッシュ・列絞り込み・省メモリ読み込み
+# 1. rc_loader & lap_summary
 # ==============================================================================
 def format_lap_time(sec: float) -> str:
     if pd.isna(sec) or sec <= 0:
@@ -671,7 +671,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ）
+# 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ＋コース幅表示）
 # ==============================================================================
 def _smooth_closed_curve(arr, window=5):
     if window <= 1:
@@ -698,7 +698,6 @@ def render_canvas_circuit_map(
     else:
         start_i, end_i = 0, n - 1
 
-    # 路面中心線・法線ベクトル・縁石座標を算出
     cx = _smooth_closed_curve(x_ref, window=5)
     cy = _smooth_closed_curve(y_ref, window=5)
     dx = np.gradient(cx)
@@ -812,6 +811,10 @@ def render_canvas_circuit_map(
     payload = {
         "xr": [round(float(v), 1) for v in x_ref],
         "yr": [round(float(v), 1) for v in y_ref],
+        "lx": [round(float(v), 1) for v in lx],
+        "ly": [round(float(v), 1) for v in ly],
+        "rx": [round(float(v), 1) for v in rx],
+        "ry": [round(float(v), 1) for v in ry],
         "xt": [round(float(v), 1) for v in x_tgt],
         "yt": [round(float(v), 1) for v in y_tgt],
         "vr": [round(float(v), 1) for v in speed_ref],
@@ -911,16 +914,37 @@ def render_canvas_circuit_map(
             octx.fill();
           }}
 
-          // 路面
-          octx.lineCap = 'round';
-          octx.lineJoin = 'round';
+          // 路面ポリゴン（コース幅反映）
           octx.beginPath();
-          for (let i = 0; i < D.xr.length; i++) {{
-            const [sx, sy] = toScreen(D.xr[i], D.yr[i]);
+          for (let i = 0; i < D.lx.length; i++) {{
+            const [sx, sy] = toScreen(D.lx[i], D.ly[i]);
             if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
           }}
-          octx.strokeStyle = '#2f333a';
-          octx.lineWidth = Math.max(8, D.trackWidth * scale);
+          for (let i = D.rx.length - 1; i >= 0; i--) {{
+            const [sx, sy] = toScreen(D.rx[i], D.ry[i]);
+            octx.lineTo(sx, sy);
+          }}
+          octx.closePath();
+          octx.fillStyle = '#2f333a';
+          octx.fill();
+
+          // コース端の白線（左・右トラックリミット）
+          octx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+          octx.lineWidth = 1.4;
+          octx.beginPath();
+          for (let i = 0; i < D.lx.length; i++) {{
+            const [sx, sy] = toScreen(D.lx[i], D.ly[i]);
+            if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+          }}
+          octx.closePath();
+          octx.stroke();
+
+          octx.beginPath();
+          for (let i = 0; i < D.rx.length; i++) {{
+            const [sx, sy] = toScreen(D.rx[i], D.ry[i]);
+            if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+          }}
+          octx.closePath();
           octx.stroke();
 
           // ロス1〜3位ハイライト
@@ -1873,6 +1897,7 @@ st.markdown(
     <div class="map-lap-legend">
       <div><span style="color:#38d39f;"><b>■ リファレンス</b></span> {ref_sess} Lap {lap_ref_num} (<b>{ref_time_str}</b>)</div>
       <div><span style="color:#ffd54f;"><b>┄ ターゲット</b></span> {tgt_sess} Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)</div>
+      <div style="color:#9aa4b2;">コース幅: <b>{track_width_m:.1f} m</b></div>
     </div>
     """,
     unsafe_allow_html=True,

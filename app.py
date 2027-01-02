@@ -55,15 +55,15 @@ st.markdown(
 
 # ==============================================================================
 # コースプリセット（公式名称・全長・縁石定義）
-# ※curbs: (区間名, 開始m, 終了m, サイド "in"/"out"/"left"/"right", 色1, 色2)
-#   左/右は進行方向基準。鈴鹿サーキットのイン/アウト縁石を網羅的に定義。
+# ※curbs: (区間名, 開始m, 終了m, サイド "left"/"right"（進行方向基準）, 色1, 色2)
+#   鈴鹿サーキットのイン側・アウト側縁石の位置・長さを全面見直し
 # ==============================================================================
 TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
         "lat0": 34.8433,
         "lon0": 136.5388,
         "default_car": "FF軽自動車 (N-ONE)",
-        "default_track_width": 13.0,
+        "default_track_width": 12.0,
         "corners": [
             ("1-2コーナー", 520, 960),
             ("S字(1つ目)", 1000, 1120),
@@ -84,32 +84,54 @@ TRACK_PRESETS = {
             ("ホームストレート", 0, 500),
             ("西ストレート", 4180, 4750),
         ],
-        # 鈴鹿サーキットの主要縁石（イン側・アウト側）
+        # 鈴鹿サーキット イン側・アウト側 縁石定義（全面見直し版）
         "curbs": [
+            # 1-2コーナー（右コーナー群）
             ("1コーナー イン", 580, 740, "right", "#e53935", "#f5f5f5"),
-            ("2コーナー イン", 790, 930, "right", "#e53935", "#f5f5f5"),
-            ("2コーナー 出口アウト", 910, 1000, "left", "#e53935", "#f5f5f5"),
-            ("S字1 イン", 1010, 1100, "left", "#e53935", "#f5f5f5"),
-            ("S字2 イン", 1130, 1220, "right", "#e53935", "#f5f5f5"),
-            ("S字3 イン", 1250, 1350, "left", "#e53935", "#f5f5f5"),
-            ("逆バンク イン", 1440, 1620, "right", "#e53935", "#f5f5f5"),
-            ("ダンロップ イン", 1740, 1900, "left", "#e53935", "#f5f5f5"),
-            ("ダンロップ 出口アウト", 1890, 1980, "right", "#e53935", "#f5f5f5"),
+            ("2コーナー イン", 780, 930, "right", "#e53935", "#f5f5f5"),
+            ("2コーナー 出口アウト", 890, 1010, "left", "#e53935", "#f5f5f5"),
+            # S字（左→右→左）
+            ("S字1 進入アウト", 980, 1030, "right", "#e53935", "#f5f5f5"),
+            ("S字1 イン", 1015, 1110, "left", "#e53935", "#f5f5f5"),
+            ("S字1 出口アウト", 1090, 1150, "right", "#e53935", "#f5f5f5"),
+            ("S字2 イン", 1135, 1225, "right", "#e53935", "#f5f5f5"),
+            ("S字2 出口アウト", 1210, 1270, "left", "#e53935", "#f5f5f5"),
+            ("S字3 イン", 1255, 1360, "left", "#e53935", "#f5f5f5"),
+            ("S字3 出口アウト", 1340, 1420, "right", "#e53935", "#f5f5f5"),
+            # 逆バンク（右）
+            ("逆バンク イン", 1440, 1630, "right", "#e53935", "#f5f5f5"),
+            ("逆バンク 出口アウト", 1600, 1700, "left", "#e53935", "#f5f5f5"),
+            # ダンロップ（左）
+            ("ダンロップ イン", 1740, 1910, "left", "#e53935", "#f5f5f5"),
+            ("ダンロップ 出口アウト", 1880, 1995, "right", "#e53935", "#f5f5f5"),
+            # デグナー1（右）※進入アウト・イン・出口アウト（長め）
+            ("デグナー1 進入アウト", 1990, 2045, "left", "#e53935", "#f5f5f5"),
             ("デグナー1 イン", 2040, 2140, "right", "#e53935", "#f5f5f5"),
-            ("デグナー1 出口アウト", 2130, 2240, "left", "#e53935", "#f5f5f5"),
+            ("デグナー1 出口アウト", 2115, 2245, "left", "#e53935", "#f5f5f5"),
+            # デグナー2（右）※イン・出口アウト（立体交差手前まで）
             ("デグナー2 イン", 2270, 2380, "right", "#e53935", "#f5f5f5"),
-            ("デグナー2 出口アウト", 2370, 2500, "left", "#e53935", "#f5f5f5"),
-            ("ヘアピン イン", 2760, 2910, "left", "#e53935", "#f5f5f5"),
-            ("ヘアピン 出口アウト", 2900, 3040, "right", "#e53935", "#f5f5f5"),
-            ("200R イン", 3180, 3400, "right", "#e53935", "#f5f5f5"),
-            ("スプーン入口 イン", 3610, 3790, "left", "#e53935", "#f5f5f5"),
-            ("スプーン出口 イン", 3890, 4050, "left", "#e53935", "#f5f5f5"),
-            ("スプーン出口 アウト", 4040, 4190, "right", "#e53935", "#f5f5f5"),
-            ("130R イン", 4820, 4960, "left", "#e53935", "#f5f5f5"),
-            ("130R 出口アウト", 4950, 5070, "right", "#e53935", "#f5f5f5"),
-            ("シケイン1 イン", 5220, 5330, "right", "#e53935", "#f5f5f5"),
-            ("シケイン2 イン", 5350, 5460, "left", "#e53935", "#f5f5f5"),
-            ("シケイン 出口アウト", 5450, 5570, "right", "#e53935", "#f5f5f5"),
+            ("デグナー2 出口アウト", 2360, 2530, "left", "#e53935", "#f5f5f5"),
+            # ヘアピン（左）※進入アウト・イン・出口アウト
+            ("ヘアピン 進入アウト", 2680, 2750, "right", "#e53935", "#f5f5f5"),
+            ("ヘアピン イン", 2755, 2920, "left", "#e53935", "#f5f5f5"),
+            ("ヘアピン 出口アウト", 2890, 3060, "right", "#e53935", "#f5f5f5"),
+            # 200R（右）
+            ("200R イン", 3180, 3420, "right", "#e53935", "#f5f5f5"),
+            ("200R 出口アウト", 3380, 3480, "left", "#e53935", "#f5f5f5"),
+            # スプーン（左複合）※入口イン・中間アウト・出口イン・出口アウト（長め）
+            ("スプーン入口 進入アウト", 3550, 3620, "right", "#e53935", "#f5f5f5"),
+            ("スプーン入口 イン", 3610, 3800, "left", "#e53935", "#f5f5f5"),
+            ("スプーン中間 アウト", 3780, 3870, "right", "#e53935", "#f5f5f5"),
+            ("スプーン出口 イン", 3885, 4050, "left", "#e53935", "#f5f5f5"),
+            ("スプーン出口 アウト", 4010, 4220, "right", "#e53935", "#f5f5f5"),
+            # 130R（左）
+            ("130R イン", 4810, 4970, "left", "#e53935", "#f5f5f5"),
+            ("130R 出口アウト", 4940, 5110, "right", "#e53935", "#f5f5f5"),
+            # シケイン Astemo（右→左）
+            ("シケイン1 進入アウト", 5170, 5230, "left", "#e53935", "#f5f5f5"),
+            ("シケイン1 イン", 5225, 5335, "right", "#e53935", "#f5f5f5"),
+            ("シケイン2 イン", 5350, 5465, "left", "#e53935", "#f5f5f5"),
+            ("シケイン 出口アウト", 5440, 5600, "right", "#e53935", "#f5f5f5"),
         ],
     },
     "富士スピードウェイ（レーシングコース）": {
@@ -456,7 +478,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋イン/アウト縁石完備の擬似サーキット）
+# 3. グラフ描画コンポーネント（ミニマップ＋吹き出しラベル＆縁石完備の擬似サーキット）
 # ==============================================================================
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
@@ -511,7 +533,7 @@ def _smooth_closed_curve(arr, window=5):
 def plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist,
     current_idx=0, corner_defs=None, curb_defs=None, show_tgt_line=True, show_curbs=True,
-    track_width=13.0, curv_thresh=0.008, worst_seg=None,
+    track_width=12.0, curv_thresh=0.008, worst_seg=None,
     curb_color_1="#e53935", curb_color_2="#f5f5f5",
     auto_scale_to_gps=True, focus_range=None,
 ):
@@ -566,9 +588,7 @@ def plot_pseudo_circuit_map(
         hoverinfo="skip", showlegend=False,
     ))
 
-    # 3) 縁石の描画
-    #    プリセットに明示的な縁石定義 (curb_defs) がある場合はイン側・アウト側を厳密に描画
-    #    ない場合は曲率しきい値から自動生成
+    # 3) 縁石の描画（イン側・アウト側を厳密に配置）
     if show_curbs:
         curb_w = max(1.8, track_width * 0.20)
         n = len(cx)
@@ -651,13 +671,16 @@ def plot_pseudo_circuit_map(
             ))
             w_idxs = np.where(w_mask)[0]
             mid_i = int(w_idxs[len(w_idxs) // 2])
-            fig.add_trace(go.Scatter(
-                x=[x_ref[mid_i]], y=[y_ref[mid_i]],
-                mode="text",
-                text=[f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>"],
-                textfont=dict(color="#ce93d8", size=12),
-                hoverinfo="skip", showlegend=False,
-            ))
+            fig.add_annotation(
+                x=float(x_ref[mid_i]), y=float(y_ref[mid_i]),
+                text=f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>",
+                showarrow=True, arrowhead=2, arrowsize=1, arrowwidth=1.5,
+                arrowcolor="#ce93d8",
+                ax=0, ay=-38,
+                font=dict(color="#f3e5f5", size=11),
+                bgcolor="rgba(42, 22, 50, 0.9)",
+                bordercolor="#ce93d8", borderwidth=1, borderpad=3,
+            )
 
     # 5) 比較ラップ（Target）のGPSライン
     if show_tgt_line:
@@ -679,15 +702,23 @@ def plot_pseudo_circuit_map(
     # 7) S/F ライン
     fig.add_trace(go.Scatter(
         x=[lx[0], rx[0]], y=[ly[0], ry[0]],
-        mode="lines+text",
+        mode="lines",
         line=dict(color="#f5c542", width=3.5),
-        text=["<b>S/F</b>", ""], textposition="bottom right",
-        textfont=dict(color="#f5c542", size=12),
         hoverinfo="skip", showlegend=False,
     ))
+    fig.add_annotation(
+        x=float(lx[0]), y=float(ly[0]),
+        text="<b>S/F</b>",
+        showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor="#f5c542",
+        ax=28, ay=-22,
+        font=dict(color="#f5c542", size=11),
+        bgcolor="rgba(20, 22, 28, 0.9)",
+        bordercolor="#f5c542", borderwidth=1, borderpad=2,
+    )
 
-    # 8) コーナーラベル
+    # 8) コーナーラベル（コース幅・縁石・走行ラインに重ならない外側吹き出し形式）
     if corner_defs:
+        callout_dist_px = 42 if focus_range is None else 56
         for name, d_start, d_end in corner_defs:
             mask = (dist >= d_start) & (dist <= d_end)
             if not np.any(mask):
@@ -700,14 +731,29 @@ def plot_pseudo_circuit_map(
             badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
             label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f}kmh"
 
+            # コーナーのカーブ外側（法線ベクトルと逆向き）へ吹き出しを配置
+            out_sign = -1.0 if curvature[min_idx] > 0 else 1.0
+            ax_px = float(out_sign * nx[min_idx] * callout_dist_px)
+            ay_px = float(-out_sign * ny[min_idx] * callout_dist_px)
+
+            # 小さなアンカー点のみコース上に表示
             fig.add_trace(go.Scatter(
-                x=[x_ref[min_idx]], y=[y_ref[min_idx]],
-                mode="markers+text",
-                marker=dict(size=7, color=badge_color),
-                text=[label], textposition="top center",
-                textfont=dict(color=badge_color, size=10),
+                x=[float(x_ref[min_idx])], y=[float(y_ref[min_idx])],
+                mode="markers",
+                marker=dict(size=6, color=badge_color),
                 hoverinfo="skip", showlegend=False,
             ))
+            # 吹き出しラベル（引き出し線付き）
+            fig.add_annotation(
+                x=float(x_ref[min_idx]), y=float(y_ref[min_idx]),
+                text=label,
+                showarrow=True, arrowhead=2, arrowsize=0.8, arrowwidth=1.2,
+                arrowcolor=badge_color,
+                ax=ax_px, ay=ay_px,
+                font=dict(color=badge_color, size=10),
+                bgcolor="rgba(17, 19, 24, 0.92)",
+                bordercolor=badge_color, borderwidth=1, borderpad=3,
+            )
 
     # 9) 現在位置マーカー（アニメーション対象）
     fig.add_trace(go.Scatter(
@@ -757,8 +803,8 @@ def plot_pseudo_circuit_map(
             all_x, all_y = road_x, road_y
         x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
         y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
-        x_pad = max((x_max - x_min) * 0.04, 15.0)
-        y_pad = max((y_max - y_min) * 0.06, 15.0)
+        x_pad = max((x_max - x_min) * 0.08, 30.0)
+        y_pad = max((y_max - y_min) * 0.10, 30.0)
         x_range = [x_min - x_pad, x_max + x_pad]
         y_range = [y_min - y_pad, y_max + y_pad]
 
@@ -1306,7 +1352,7 @@ tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", 
 st.sidebar.header("4. 擬似サーキット設定")
 show_curbs = st.sidebar.checkbox("縁石を表示（イン・アウト両側）", value=True)
 auto_scale_to_gps = st.sidebar.checkbox("GPSデータに合わせて縮尺＆縁石位置を自動調整", value=True)
-default_tw = float(track_info.get("default_track_width", 13.0))
+default_tw = float(track_info.get("default_track_width", 12.0))
 track_width_m = st.sidebar.slider("コース幅 (m)", 8.0, 25.0, default_tw, step=0.5)
 curv_thresh = st.sidebar.slider("縁石の曲率しきい値（未定義コース用）", 0.002, 0.020, 0.008, step=0.001, format="%.3f")
 curb_color_1 = st.sidebar.color_picker("縁石カラー1（自動生成時）", value="#e53935")

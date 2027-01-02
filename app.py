@@ -14,12 +14,12 @@ except ImportError:
     HAS_GENAI = False
 
 st.set_page_config(
-    page_title="サーキット走行ログ分析 (RaceChrono Pro)",
+    page_title="WHISK MOTORSPORT | サーキット走行ログ分析",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化（10ラップ以上一括表示）
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化
 st.markdown(
     """
     <style>
@@ -30,18 +30,17 @@ st.markdown(
         padding-right: 0.5rem;
         max-width: 100%;
     }
-    /* ボタンの高さを極限まで詰める */
+    /* ボタンのフォントサイズを表と揃え、文字が見切れないように調整 */
     div[data-testid="stButton"] button {
-        font-size: 0.68rem;
-        padding: 0.0rem 0.15rem;
-        min-height: 1.15rem;
-        height: 1.15rem;
-        line-height: 1.0;
+        font-size: 0.66rem;
+        padding: 0.0rem 0.25rem;
+        min-height: 1.25rem;
+        height: 1.25rem;
+        line-height: 1.05;
         white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        overflow: visible;
     }
-    /* ラップ一覧テーブルの行間・要素間ギャップを完全にゼロ付近まで圧縮 */
+    /* ラップ一覧テーブルの行間・要素間ギャップを圧縮 */
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock"],
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"],
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="column"] > div {
@@ -55,16 +54,16 @@ st.markdown(
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stButton"] {
         margin: 0 !important;
         padding: 0 !important;
-        line-height: 1.0 !important;
+        line-height: 1.05 !important;
     }
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stMarkdownContainer"] p {
         margin: 0 !important;
         padding: 0 !important;
-        line-height: 1.0 !important;
+        line-height: 1.05 !important;
     }
     .lap-table-row {
-        font-size: 0.68rem;
-        line-height: 1.08;
+        font-size: 0.66rem;
+        line-height: 1.20;
         padding: 0;
         margin: 0;
         white-space: nowrap;
@@ -94,6 +93,19 @@ st.markdown(
     }
     div[data-testid="stMetricDelta"] {
         font-size: 0.76rem;
+    }
+    /* サーキット名タイトルを控えめにしてロゴを引き立てる */
+    .track-header {
+        font-size: 1.15rem;
+        font-weight: 700;
+        color: #e6edf3;
+        margin: 0.1rem 0 0.25rem 0;
+        padding: 0;
+    }
+    .copyright-badge {
+        font-size: 0.68rem;
+        color: #8b949e;
+        text-align: right;
     }
     </style>
     """,
@@ -131,11 +143,9 @@ TRACK_PRESETS = {
             ("西ストレート", 4180, 4750),
         ],
         "curbs": [
-            # 1コーナー〜2コーナー（右複合：アウト側も途切れず連続描画）
             ("1コーナー 進入アウト", 485, 580, "left", "#e53935", "#f5f5f5"),
             ("1〜2コーナー イン連続", 560, 955, "right", "#e53935", "#f5f5f5"),
             ("1〜2コーナー アウト連続", 640, 1005, "left", "#e53935", "#f5f5f5"),
-            # 2コーナー出口〜S字（左→右→左）接続部をGPS挙動に合わせて調整
             ("S字1 進入アウト", 985, 1035, "right", "#e53935", "#f5f5f5"),
             ("S字1 イン", 1010, 1115, "left", "#e53935", "#f5f5f5"),
             ("S字1 出口アウト", 1085, 1155, "right", "#e53935", "#f5f5f5"),
@@ -143,35 +153,26 @@ TRACK_PRESETS = {
             ("S字2 出口アウト", 1205, 1275, "left", "#e53935", "#f5f5f5"),
             ("S字3 イン", 1250, 1365, "left", "#e53935", "#f5f5f5"),
             ("S字3 出口アウト", 1335, 1425, "right", "#e53935", "#f5f5f5"),
-            # 逆バンク（右）
             ("逆バンク イン", 1440, 1630, "right", "#e53935", "#f5f5f5"),
             ("逆バンク 出口アウト", 1600, 1700, "left", "#e53935", "#f5f5f5"),
-            # NIPPOコーナー（左）
             ("NIPPO イン", 1740, 1910, "left", "#e53935", "#f5f5f5"),
             ("NIPPO 出口アウト", 1880, 1995, "right", "#e53935", "#f5f5f5"),
-            # デグナー1（右）
             ("デグナー1 進入アウト", 2030, 2085, "left", "#e53935", "#f5f5f5"),
             ("デグナー1 イン", 2080, 2170, "right", "#e53935", "#f5f5f5"),
             ("デグナー1 出口アウト", 2145, 2245, "left", "#e53935", "#f5f5f5"),
-            # デグナー2（右）
             ("デグナー2 イン", 2270, 2380, "right", "#e53935", "#f5f5f5"),
             ("デグナー2 出口アウト", 2360, 2530, "left", "#e53935", "#f5f5f5"),
-            # ヘアピン（左）
             ("ヘアピン 進入アウト", 2680, 2750, "right", "#e53935", "#f5f5f5"),
             ("ヘアピン イン", 2755, 2920, "left", "#e53935", "#f5f5f5"),
             ("ヘアピン 出口アウト", 2890, 3060, "right", "#e53935", "#f5f5f5"),
-            # 200R（右）
             ("200R イン", 3180, 3420, "right", "#e53935", "#f5f5f5"),
             ("200R 出口アウト", 3380, 3480, "left", "#e53935", "#f5f5f5"),
-            # スプーン（左複合：入口〜出口の間のアウト側縁石を連続接続）
             ("スプーン入口・中間 アウト", 3530, 3860, "right", "#e53935", "#f5f5f5"),
             ("スプーン入口 イン", 3600, 3790, "left", "#e53935", "#f5f5f5"),
             ("スプーン出口 イン", 3890, 4040, "left", "#e53935", "#f5f5f5"),
             ("スプーン出口 アウト", 3860, 4240, "right", "#e53935", "#f5f5f5"),
-            # 130R（左）
             ("130R イン", 4810, 4970, "left", "#e53935", "#f5f5f5"),
             ("130R 出口アウト", 4940, 5110, "right", "#e53935", "#f5f5f5"),
-            # シケイン Astemo（右→左）※1つ目右イン側を前後に広げて確実に描画
             ("シケイン1 進入アウト", 5165, 5235, "left", "#e53935", "#f5f5f5"),
             ("シケイン1 イン", 5200, 5355, "right", "#e53935", "#f5f5f5"),
             ("シケイン2 イン", 5345, 5470, "left", "#e53935", "#f5f5f5"),
@@ -240,7 +241,7 @@ LOSS_RANK_STYLES = {
     3: ("rgba(79, 195, 247, 0.72)",  "#4fc3f7", "#e1f5fe", "rgba(15, 36, 48, 0.92)"),
 }
 
-# 速度差カラー判定ヘルパー（速い: 緑 / 遅い: 赤 / 同等: グレー）
+# 速度差カラー判定ヘルパー（速い: 緑 / 遅い: 赤 / 同じ: グレー）
 def speed_diff_color(dv: float, thresh: float = 0.2) -> str:
     if pd.isna(dv):
         return "#aaaaaa"
@@ -575,7 +576,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（余白詰め中央配置＆縁石接続済みマップ）
+# 3. グラフ描画コンポーネント
 # ==============================================================================
 def _smooth_closed_curve(arr, window=5):
     if window <= 1:
@@ -681,7 +682,7 @@ def plot_pseudo_circuit_map(
         hoverinfo="skip", showlegend=False,
     ))
 
-    # 3) 縁石の描画（イン側・アウト側を連続接続して描画）
+    # 3) 縁石の描画
     curb_w = max(1.8, track_width * 0.22)
     if show_curbs:
         n = len(cx)
@@ -961,7 +962,7 @@ def plot_pseudo_circuit_map(
         aspect = (span_y / span_x) * max(0.5, float(y_scale_ratio))
         fig_height = int(np.clip(aspect * 1200, 480, 680))
 
-    # 10) リファレンス・ターゲットの識別ラベルをマップ内側の左上に常時表示（ブラウザからはみ出ない配置）
+    # 10) リファレンス・ターゲットの識別ラベルをマップ内側の左上に常時表示
     if ref_label or tgt_label:
         fig.add_annotation(
             xref="paper", yref="paper",
@@ -1406,6 +1407,26 @@ def sync_ref_from_sidebar():
 def sync_tgt_from_sidebar():
     st.session_state.tgt_id = st.session_state.sidebar_tgt
 
+# ==============================================================================
+# サイドバー最上部に WHISK MOTORSPORT ロゴを常時表示
+# ==============================================================================
+LOGO_CANDIDATES = ["whisk_logo.png", "whisk_logo.jpg", "whisk_logo.jpeg", "assets/whisk_logo.png"]
+logo_path = next((p for p in LOGO_CANDIDATES if os.path.exists(p)), None)
+if logo_path:
+    st.sidebar.image(logo_path, use_container_width=True)
+else:
+    st.sidebar.markdown(
+        """
+        <div style="background-color:#0b111a; border:1px solid #30363d; border-radius:8px; padding:12px 10px; text-align:center; margin-bottom:8px;">
+          <div style="font-size:1.35rem; font-weight:900; font-style:italic; letter-spacing:2px; color:#ffffff; line-height:1.1;">WHISK</div>
+          <div style="font-size:0.65rem; font-weight:600; letter-spacing:4px; color:#d0d7de; margin-top:2px;">MOTORSPORT</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+st.sidebar.caption("© 2027 WHISK MOTORSPORT")
+st.sidebar.divider()
+
 CACHE_DIR = "cache_logs"
 os.makedirs(CACHE_DIR, exist_ok=True)
 CACHE_PATH = os.path.join(CACHE_DIR, "last_session.parquet")
@@ -1555,11 +1576,15 @@ active_curbs = [
     for c_name, d_s, d_e, side_str, col1, col2 in track_info.get("curbs", [])
 ]
 
-# --- タイトル & 超コンパクト・行間ぎっしり10ラップ以上一括表示テーブル ---
-st.title(f"🏁 {selected_track}")
+# --- 控えめなサーキット名ヘッダー＆著作権表記 ---
+th_col1, th_col2 = st.columns([3.5, 1.5])
+th_col1.markdown(f"<div class='track-header'>🏁 {selected_track}</div>", unsafe_allow_html=True)
+th_col2.markdown("<div class='copyright-badge'>© 2027 WHISK MOTORSPORT</div>", unsafe_allow_html=True)
+
 st.caption("📋 セッション・ラップ一覧（ボタンでリファレンス・ターゲット・非表示を切替）")
 
-hc1, hc2, hc3, hc4, hc5, hc6 = st.columns([1.8, 0.7, 1.2, 0.9, 0.8, 1.8])
+# 操作列を広げて「リファレンス」「ターゲット」の文字が見切れないように配置
+hc1, hc2, hc3, hc4, hc5, hc6 = st.columns([1.7, 0.6, 1.1, 0.85, 0.75, 2.3])
 hc1.markdown("<div class='lap-table-row'><b>セッション</b></div>", unsafe_allow_html=True)
 hc2.markdown("<div class='lap-table-row'><b>Lap</b></div>", unsafe_allow_html=True)
 hc3.markdown("<div class='lap-table-row'><b>タイム</b></div>", unsafe_allow_html=True)
@@ -1578,7 +1603,7 @@ with st.container(height=260):
         mark = st.session_state.lap_marks.get(lid, row["状態"])
         mark_badge = f" <code>{mark}</code>" if mark else ""
 
-        c1, c2, c3, c4, c5, c6 = st.columns([1.8, 0.7, 1.2, 0.9, 0.8, 1.8])
+        c1, c2, c3, c4, c5, c6 = st.columns([1.7, 0.6, 1.1, 0.85, 0.75, 2.3])
         c1.markdown(f"<div class='lap-table-row'>{row['セッション']}</div>", unsafe_allow_html=True)
         c2.markdown(f"<div class='lap-table-row'>{row['Lap']}{mark_badge}</div>", unsafe_allow_html=True)
         time_html = f"<b>{row['タイム']}</b>" if is_ref else row["タイム"]
@@ -1586,9 +1611,9 @@ with st.container(height=260):
         c4.markdown(f"<div class='lap-table-row'>{row['ベスト差']}</div>", unsafe_allow_html=True)
         c5.markdown(f"<div class='lap-table-row'>{row['最高速']}</div>", unsafe_allow_html=True)
 
-        b_col1, b_col2, b_col3 = c6.columns([1.1, 1.1, 0.6])
+        b_col1, b_col2, b_col3 = c6.columns([1.25, 1.15, 0.45])
         if b_col1.button(
-            "リファ中" if is_ref else "リファ",
+            "リファレンス" if not is_ref else "✓リファレンス",
             key=f"ref_{lid}",
             type="primary" if is_ref else "secondary",
             use_container_width=True,
@@ -1597,7 +1622,7 @@ with st.container(height=260):
             st.rerun()
 
         if b_col2.button(
-            "ターゲ中" if is_tgt else "ターゲ",
+            "ターゲット" if not is_tgt else "✓ターゲット",
             key=f"tgt_{lid}",
             type="primary" if is_tgt else "secondary",
             use_container_width=True,
@@ -1668,7 +1693,7 @@ tgt_time_str = tgt_row["タイム"].iloc[0] if not tgt_row.empty else "--:--.---
 ref_label_html = f"{ref_sess}<br>Lap {lap_ref_num} (<b>{ref_time_str}</b>)"
 tgt_label_html = f"{tgt_sess}<br>Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)"
 
-# --- 擬似サーキット＋GPSデータ重ね合わせマップ（内側左上に識別ラベル常時表示＆ロス1〜3位表示）---
+# --- 擬似サーキット＋GPSデータ重ね合わせマップ ---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
@@ -1714,7 +1739,7 @@ if active_corners:
             st.query_params["d"] = str(jump_d)
             st.rerun()
 
-# --- 同期HUD（ボトム速度・現在速度に状態テキスト＋色分けを統一表示）---
+# --- 同期HUD ---
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
     curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
 )
@@ -1859,3 +1884,6 @@ with tab2:
                 with st.spinner(f"{c_data['corner']} を解析中..."):
                     advice = generate_corner_advice(c_data, selected_track, car_info)
                     st.markdown(advice)
+
+st.divider()
+st.caption("© 2027 WHISK MOTORSPORT. All rights reserved.")

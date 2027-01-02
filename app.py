@@ -906,24 +906,25 @@ def plot_pseudo_circuit_map(
     placed_label_pts = []
     callout_xs, callout_ys = [], []
 
-    # S/F ラベル
-    sf_ax, sf_ay = _compute_safe_callout_pos(
-        float(cx_road[0]), float(cy_road[0]), float(nx[0]), float(ny[0]),
-        cx_road, cy_road, placed_label_pts,
-        min_track_clearance, min_label_dist, base_dist, max_dist, step_dist
-    )
-    placed_label_pts.append((sf_ax, sf_ay))
-    callout_xs.append(sf_ax)
-    callout_ys.append(sf_ay)
-    fig.add_annotation(
-        x=float(cx_road[0]), y=float(cy_road[0]),
-        ax=sf_ax, ay=sf_ay, axref="x", ayref="y",
-        text="<b>S/F</b>",
-        showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor="#f5c542",
-        font=dict(color="#f5c542", size=11),
-        bgcolor="rgba(20, 22, 28, 0.92)",
-        bordercolor="#f5c542", borderwidth=1, borderpad=2,
-    )
+    # S/F ラベル（全体表示時のみ）
+    if focus_range is None:
+        sf_ax, sf_ay = _compute_safe_callout_pos(
+            float(cx_road[0]), float(cy_road[0]), float(nx[0]), float(ny[0]),
+            cx_road, cy_road, placed_label_pts,
+            min_track_clearance, min_label_dist, base_dist, max_dist, step_dist
+        )
+        placed_label_pts.append((sf_ax, sf_ay))
+        callout_xs.append(sf_ax)
+        callout_ys.append(sf_ay)
+        fig.add_annotation(
+            x=float(cx_road[0]), y=float(cy_road[0]),
+            ax=sf_ax, ay=sf_ay, axref="x", ayref="y",
+            text="<b>S/F</b>",
+            showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor="#f5c542",
+            font=dict(color="#f5c542", size=11),
+            bgcolor="rgba(20, 22, 28, 0.92)",
+            bordercolor="#f5c542", borderwidth=1, borderpad=2,
+        )
 
     # ロス1〜3位（ワースト上位3区間）ラベル
     if worst_segs:
@@ -934,8 +935,12 @@ def plot_pseudo_circuit_map(
             if np.any(w_mask):
                 w_idxs = np.where(w_mask)[0]
                 mid_i = int(w_idxs[len(w_idxs) // 2])
+                ax_x, ax_y = float(x_ref[mid_i]), float(y_ref[mid_i])
+                if focus_range is not None:
+                    if not (focus_range[0][0] <= ax_x <= focus_range[0][1] and focus_range[1][0] <= ax_y <= focus_range[1][1]):
+                        continue
                 w_ax, w_ay = _compute_safe_callout_pos(
-                    float(x_ref[mid_i]), float(y_ref[mid_i]), float(nx[mid_i]), float(ny[mid_i]),
+                    ax_x, ax_y, float(nx[mid_i]), float(ny[mid_i]),
                     cx_road, cy_road, placed_label_pts,
                     min_track_clearance, min_label_dist, base_dist * (1.2 + 0.1 * (rank - 1)), max_dist, step_dist
                 )
@@ -943,7 +948,7 @@ def plot_pseudo_circuit_map(
                 callout_xs.append(w_ax)
                 callout_ys.append(w_ay)
                 fig.add_annotation(
-                    x=float(x_ref[mid_i]), y=float(y_ref[mid_i]),
+                    x=ax_x, y=ax_y,
                     ax=w_ax, ay=w_ay, axref="x", ayref="y",
                     text=f"<b>ロス{rank}位 (+{seg['time_loss_sec']}s)</b>",
                     showarrow=True, arrowhead=2, arrowsize=0.9, arrowwidth=1.5,
@@ -953,7 +958,7 @@ def plot_pseudo_circuit_map(
                     bordercolor=border_col, borderwidth=1, borderpad=3,
                 )
 
-    # 8) コーナーラベル（拡大時は状態テキストも表示し、速い: 緑 / 遅い: 赤 / 同じ: 白グレー）
+    # 8) コーナーラベル（拡大時は画面外をスキップしてDOM負荷を削減）
     if corner_defs:
         for name, d_start, d_end in corner_defs:
             mask = (dist >= d_start) & (dist <= d_end)
@@ -961,6 +966,10 @@ def plot_pseudo_circuit_map(
                 continue
             idxs = np.where(mask)[0]
             min_idx = idxs[int(np.argmin(speed_ref[idxs]))]
+            ax_x, ax_y = float(x_ref[min_idx]), float(y_ref[min_idx])
+            if focus_range is not None:
+                if not (focus_range[0][0] <= ax_x <= focus_range[0][1] and focus_range[1][0] <= ax_y <= focus_range[1][1]):
+                    continue
             v_min_ref = float(speed_ref[min_idx])
             v_min_tgt = float(np.min(speed_tgt[idxs]))
             dv = v_min_tgt - v_min_ref
@@ -972,7 +981,7 @@ def plot_pseudo_circuit_map(
                 label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f} ({dv:+.1f}km/h)"
 
             c_ax, c_ay = _compute_safe_callout_pos(
-                float(x_ref[min_idx]), float(y_ref[min_idx]), float(nx[min_idx]), float(ny[min_idx]),
+                ax_x, ax_y, float(nx[min_idx]), float(ny[min_idx]),
                 cx_road, cy_road, placed_label_pts,
                 min_track_clearance, min_label_dist, base_dist, max_dist, step_dist
             )
@@ -981,13 +990,13 @@ def plot_pseudo_circuit_map(
             callout_ys.append(c_ay)
 
             fig.add_trace(go.Scatter(
-                x=[float(x_ref[min_idx])], y=[float(y_ref[min_idx])],
+                x=[ax_x], y=[ax_y],
                 mode="markers",
                 marker=dict(size=6, color=badge_color),
                 hoverinfo="skip", showlegend=False,
             ))
             fig.add_annotation(
-                x=float(x_ref[min_idx]), y=float(y_ref[min_idx]),
+                x=ax_x, y=ax_y,
                 ax=c_ax, ay=c_ay, axref="x", ayref="y",
                 text=label,
                 showarrow=True, arrowhead=2, arrowsize=0.8, arrowwidth=1.2,
@@ -997,7 +1006,7 @@ def plot_pseudo_circuit_map(
                 bordercolor=badge_color, borderwidth=1, borderpad=3,
             )
 
-    # 9) 現在位置マーカー＆アニメーションフレーム（軽量化・滑らか再生版）
+    # 9) 現在位置マーカー＆アニメーションフレーム（徹底軽量化：座標のみ更新・上限抑制）
     if focus_dist_range is not None:
         f_mask = (dist >= focus_dist_range[0]) & (dist <= focus_dist_range[1])
         valid_pool = np.where(f_mask)[0]
@@ -1006,55 +1015,34 @@ def plot_pseudo_circuit_map(
     else:
         valid_pool = np.arange(len(x_ref))
 
-    if elapsed_time_ref is not None and len(valid_pool) > 1:
-        seg_times = elapsed_time_ref[valid_pool]
-        total_seg_sec = float(np.nanmax(seg_times) - np.nanmin(seg_times))
-        if total_seg_sec <= 0 or not np.isfinite(total_seg_sec):
-            total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
-    else:
-        total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
-
-    # 1フレームあたりの表示間隔を固定（1x: 80ms / 拡大時: 60ms）
-    dur_1x_ms = 60 if focus_dist_range is not None else 80
-    dur_2x_ms = max(30, dur_1x_ms // 2)
-
-    target_n_frames = int(np.clip((total_seg_sec * 1000.0) / dur_1x_ms, 24, 220))
-    n_frames = min(target_n_frames, len(valid_pool))
+    max_frames = 50 if focus_dist_range is not None else 75
+    n_frames = min(max_frames, len(valid_pool))
     frame_indices = valid_pool[np.linspace(0, len(valid_pool) - 1, n_frames, dtype=int)].tolist()
 
     init_idx = current_idx if current_idx in valid_pool else frame_indices[0]
-    dv_cur = float(speed_tgt[init_idx] - speed_ref[init_idx])
-    cur_color = speed_diff_color(dv_cur, thresh=0.2)
-
     fig.add_trace(go.Scatter(
         x=[float(x_ref[init_idx])],
         y=[float(y_ref[init_idx])],
-        mode="markers+text",
-        marker=dict(size=12, color="#ffffff", line=dict(color=cur_color, width=2.5)),
-        text=[f"{speed_ref[init_idx]:.0f} km/h"],
-        textposition="top center",
-        textfont=dict(color=cur_color, size=12),
+        mode="markers",
+        marker=dict(size=13, color="#38d39f", line=dict(color="#ffffff", width=2)),
         hoverinfo="skip",
         showlegend=False,
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    # フレーム更新を最小限（座標とテキスト・色のみ）に軽量化
+    # 座標のみ更新（text / markerスタイル変更を外して最速化）
     frames = [
         go.Frame(
-            data=[{
-                "x": [float(x_ref[i])],
-                "y": [float(y_ref[i])],
-                "text": [f"{speed_ref[i]:.0f} km/h"],
-                "textfont": {"color": speed_diff_color(float(speed_tgt[i] - speed_ref[i]), thresh=0.2)},
-                "marker": {"line": {"color": speed_diff_color(float(speed_tgt[i] - speed_ref[i]), thresh=0.2)}},
-            }],
+            data=[{"x": [float(x_ref[i])], "y": [float(y_ref[i])]}],
             traces=[moving_trace_idx],
             name=str(i),
         )
         for i in frame_indices
     ]
     fig.frames = frames
+
+    dur_1x_ms = 60 if focus_dist_range is not None else 80
+    dur_2x_ms = max(30, dur_1x_ms // 2)
 
     if focus_range is not None:
         x_range, y_range = focus_range
@@ -1939,7 +1927,11 @@ fig_map = plot_pseudo_circuit_map(
     ref_label=ref_label_html,
     tgt_label=tgt_label_html,
 )
-st.plotly_chart(fig_map, use_container_width=True)
+st.plotly_chart(
+    fig_map,
+    use_container_width=True,
+    config={"displayModeBar": False, "scrollZoom": False},
+)
 
 # --- マップ直下のコーナーへワンタップ移動＆拡大ボタン（2行見出し＋縦長ボタン） ---
 if active_corners:

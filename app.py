@@ -197,15 +197,30 @@ st.markdown(
 )
 
 # ==============================================================================
-# ロゴ読み込みヘルパー（差し替えロゴ最優先 ＋ サイドバーからのアップロード対応）
+# ロゴ読み込みヘルパー（Fork横専用ロゴ最優先 ＋ サイドバーアップロード対応）
 # ==============================================================================
+FORK_LOGO_CANDIDATES = [
+    "whisk_logo_fork.jpg", "whisk_logo_fork.jpeg", "whisk_logo_fork.png",
+    "assets/whisk_logo_fork.jpg", "assets/whisk_logo_fork.png",
+]
+
 LOGO_CANDIDATES = [
     "whisk_logo_3.jpg", "whisk_logo.jpg", "whisk_logo.jpeg", "whisk_logo.png",
     "assets/whisk_logo_3.jpg", "assets/whisk_logo.jpg", "assets/whisk_logo.png",
 ]
 
-def get_logo_path() -> str | None:
-    return next((p for p in LOGO_CANDIDATES if os.path.exists(p)), None)
+def _read_first_existing(candidates: list[str]) -> tuple[bytes | None, str]:
+    found = next((p for p in candidates if os.path.exists(p)), None)
+    if not found:
+        return None, "jpeg"
+    try:
+        with open(found, "rb") as f:
+            data = f.read()
+        ext = os.path.splitext(found)[1].lower().replace(".", "")
+        mime = "jpeg" if ext in ("jpg", "jpeg") else "png"
+        return data, mime
+    except Exception:
+        return None, "jpeg"
 
 # ==============================================================================
 # コースプリセット（公式名称・全長・縁石定義）
@@ -902,7 +917,6 @@ def render_canvas_circuit_map(
           octx.fillStyle = '#1d2b1d';
           octx.fillRect(0, 0, W, H);
 
-          // 縁石
           for (const cb of D.curbs) {{
             octx.beginPath();
             cb.pts.forEach((p, idx) => {{
@@ -914,7 +928,6 @@ def render_canvas_circuit_map(
             octx.fill();
           }}
 
-          // 路面ポリゴン（コース幅反映）
           octx.beginPath();
           for (let i = 0; i < D.lx.length; i++) {{
             const [sx, sy] = toScreen(D.lx[i], D.ly[i]);
@@ -928,7 +941,6 @@ def render_canvas_circuit_map(
           octx.fillStyle = '#2f333a';
           octx.fill();
 
-          // コース端の白線（左・右トラックリミット）
           octx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
           octx.lineWidth = 1.4;
           octx.beginPath();
@@ -947,7 +959,6 @@ def render_canvas_circuit_map(
           octx.closePath();
           octx.stroke();
 
-          // ロス1〜3位ハイライト
           for (const ls of D.losses) {{
             octx.beginPath();
             ls.pts.forEach((p, idx) => {{
@@ -961,7 +972,6 @@ def render_canvas_circuit_map(
             octx.globalAlpha = 1.0;
           }}
 
-          // ターゲットライン（点線）
           if (D.showTgt) {{
             octx.beginPath();
             octx.setLineDash([4, 4]);
@@ -975,7 +985,6 @@ def render_canvas_circuit_map(
             octx.setLineDash([]);
           }}
 
-          // リファレンスライン（実線）
           octx.beginPath();
           for (let i = 0; i < D.xr.length; i++) {{
             const [sx, sy] = toScreen(D.xr[i], D.yr[i]);
@@ -985,7 +994,6 @@ def render_canvas_circuit_map(
           octx.lineWidth = 2.0;
           octx.stroke();
 
-          // S/Fライン
           const [sf1x, sf1y] = toScreen(D.sf[0][0], D.sf[0][1]);
           const [sf2x, sf2y] = toScreen(D.sf[1][0], D.sf[1][1]);
           octx.beginPath();
@@ -994,7 +1002,6 @@ def render_canvas_circuit_map(
           octx.lineWidth = 3.5;
           octx.stroke();
 
-          // コーナーラベル
           octx.font = 'bold 10px sans-serif';
           for (const c of D.corners) {{
             const [sx, sy] = toScreen(c.x, c.y);
@@ -1101,7 +1108,9 @@ def render_canvas_circuit_map(
     """
     components.html(html, height=canvas_h + 54, scrolling=False)
 
-def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None, compact_layout=False):
+def plot_multichannel_telemetry(
+    dist, channels_cfg, current_idx=0, delta_t=None, compact_layout=False, focus_dist_range=None
+):
     channels = [
         {"name": "速度 (— 実線:リファレンス / ┄ 点線:ターゲット)", "data": channels_cfg.get("speed_kmh"), "data2": channels_cfg.get("speed_kmh_tgt"), "color": "#4fc3f7", "unit": "km/h", "is_speed": True},
     ]
@@ -1190,12 +1199,19 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None,
 
         fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
 
-    # デフォルトは1ラップ全体（スタート〜ゴール）を表示
     max_d = float(dist[-1]) if len(dist) > 0 else 1000.0
     min_d = float(dist[0]) if len(dist) > 0 else 0.0
 
+    # コーナー選択時はその周辺へフォーカス、未選択時は1ラップ全体表示
+    if focus_dist_range is not None:
+        margin_m = 100.0
+        x_start = max(min_d, float(focus_dist_range[0]) - margin_m)
+        x_end = min(max_d, float(focus_dist_range[1]) + margin_m)
+    else:
+        x_start, x_end = min_d, max_d
+
     last_row = len(channels)
-    fig.update_xaxes(range=[min_d, max_d], row=last_row, col=1)
+    fig.update_xaxes(range=[x_start, x_end], row=last_row, col=1)
     fig.update_xaxes(
         title_text="距離 (m)",
         row=last_row, col=1,
@@ -1551,20 +1567,16 @@ if uploaded_logo is not None:
     ext = os.path.splitext(uploaded_logo.name)[1].lower().replace(".", "")
     logo_mime = "jpeg" if ext in ("jpg", "jpeg") else "png"
 else:
-    found_path = get_logo_path()
-    if found_path:
-        try:
-            with open(found_path, "rb") as f:
-                logo_bytes = f.read()
-            ext = os.path.splitext(found_path)[1].lower().replace(".", "")
-            logo_mime = "jpeg" if ext in ("jpg", "jpeg") else "png"
-        except Exception:
-            logo_bytes = None
+    logo_bytes, logo_mime = _read_first_existing(LOGO_CANDIDATES)
 
-# Forkボタンの左側にWHISKロゴを常設（画面最前面に固定表示）
-if logo_bytes:
-    _b64_logo = base64.b64encode(logo_bytes).decode("utf-8")
-    _fork_logo_inner = f'<img src="data:image/{logo_mime};base64,{_b64_logo}" alt="WHISK" />'
+# Forkボタン横の専用ロゴ（差し替え画像優先 → サイドバー/既存ロゴへフォールバック）
+fork_logo_bytes, fork_logo_mime = _read_first_existing(FORK_LOGO_CANDIDATES)
+if fork_logo_bytes is None:
+    fork_logo_bytes, fork_logo_mime = logo_bytes, logo_mime
+
+if fork_logo_bytes:
+    _b64_fork_logo = base64.b64encode(fork_logo_bytes).decode("utf-8")
+    _fork_logo_inner = f'<img src="data:image/{fork_logo_mime};base64,{_b64_fork_logo}" alt="WHISK" />'
 else:
     _fork_logo_inner = '<span class="whisk-topbar-text">WHISK</span>'
 
@@ -1981,11 +1993,22 @@ hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "la
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
+    focus_name = (
+        active_corners[zoom_idx][0]
+        if (zoom_idx is not None and 0 <= zoom_idx < len(active_corners))
+        else None
+    )
+    focus_badge = (
+        f'<span style="color:#38d39f;margin-left:auto;"><b>📍 フォーカス: {focus_name}</b></span>'
+        if focus_name
+        else '<span style="color:#9aa4b2;margin-left:auto;">全体表示（1ラップ）</span>'
+    )
     st.markdown(
         f"""
         <div class="telemetry-line-legend">
           <span class="legend-item"><span class="legend-solid"></span><b>実線</b>：リファレンス（{ref_sess} Lap {lap_ref_num}）</span>
           <span class="legend-item"><span class="legend-dotted"></span><b>点線</b>：ターゲット（{tgt_sess} Lap {lap_tgt_num}）</span>
+          {focus_badge}
         </div>
         """,
         unsafe_allow_html=True,
@@ -2007,7 +2030,8 @@ with tab1:
         "coolant_temp_tgt": df_tgt["coolant_temp"].values if "coolant_temp" in df_tgt.columns else None,
     }
     fig_full = plot_multichannel_telemetry(
-        grid_dist, channels_cfg, current_idx, delta_t=dt_arr, compact_layout=is_compact
+        grid_dist, channels_cfg, current_idx, delta_t=dt_arr,
+        compact_layout=is_compact, focus_dist_range=focus_dist_range,
     )
     st.plotly_chart(
         fig_full,

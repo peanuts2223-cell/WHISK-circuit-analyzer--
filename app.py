@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 import os
 import zipfile
 import numpy as np
@@ -7,6 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
+import streamlit.components.v1 as components
 
 try:
     from google import genai
@@ -198,8 +200,8 @@ st.markdown(
 # ロゴ読み込みヘルパー（ローカルファイル検出 ＋ サイドバーからのアップロード対応）
 # ==============================================================================
 LOGO_CANDIDATES = [
-    "whisk_logo.png", "whisk_logo.jpg", "whisk_logo.jpeg",
-    "assets/whisk_logo.png", "assets/whisk_logo.jpg",
+    "whisk_logo.jpg", "whisk_logo.jpeg", "whisk_logo.png",
+    "assets/whisk_logo.jpg", "assets/whisk_logo.png",
 ]
 
 def get_logo_path() -> str | None:
@@ -669,7 +671,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント
+# 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ）
 # ==============================================================================
 def _smooth_closed_curve(arr, window=5):
     if window <= 1:
@@ -679,46 +681,7 @@ def _smooth_closed_curve(arr, window=5):
     padded = np.concatenate([arr[-pad:], arr, arr[:pad]])
     return np.convolve(padded, k, mode="valid")
 
-def _compute_safe_callout_pos(anchor_x, anchor_y, nx_val, ny_val, cx_road, cy_road, placed_pts, min_track_clearance, min_label_dist, base_dist, max_dist, step_dist):
-    centroid_x = float(np.mean(cx_road))
-    centroid_y = float(np.mean(cy_road))
-
-    candidates = []
-    for sign in (1.0, -1.0):
-        vx, vy = sign * nx_val, sign * ny_val
-        test_x = anchor_x + vx * base_dist
-        test_y = anchor_y + vy * base_dist
-        dist_from_centroid = np.hypot(test_x - centroid_x, test_y - centroid_y)
-        candidates.append((dist_from_centroid, vx, vy))
-
-    candidates.sort(key=lambda item: item[0], reverse=True)
-
-    best_pos = (anchor_x + candidates[0][1] * base_dist, anchor_y + candidates[0][2] * base_dist)
-    best_score = -1e9
-
-    for _, vx, vy in candidates:
-        d = base_dist
-        while d <= max_dist:
-            px = anchor_x + vx * d
-            py = anchor_y + vy * d
-            track_clear = float(np.min(np.hypot(cx_road - px, cy_road - py)))
-            if placed_pts:
-                label_clear = min(np.hypot(px - qx, py - qy) for qx, qy in placed_pts)
-            else:
-                label_clear = min_label_dist * 2.0
-
-            if track_clear >= min_track_clearance and label_clear >= min_label_dist:
-                return float(px), float(py)
-
-            score = min(track_clear - min_track_clearance, label_clear - min_label_dist)
-            if score > best_score:
-                best_score = score
-                best_pos = (float(px), float(py))
-            d += step_dist
-
-    return best_pos
-
-def plot_pseudo_circuit_map(
+def render_canvas_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist,
     current_idx=0, corner_defs=None, curb_defs=None, show_tgt_line=True, show_curbs=True,
     track_width=12.0, curv_thresh=0.008, worst_segs=None,
@@ -726,8 +689,16 @@ def plot_pseudo_circuit_map(
     auto_scale_to_gps=True, y_scale_ratio=1.0, focus_range=None,
     focus_dist_range=None, compact_layout=False,
 ):
-    fig = go.Figure()
+    n = len(x_ref)
+    if focus_dist_range is not None:
+        f_mask = (dist >= focus_dist_range[0]) & (dist <= focus_dist_range[1])
+        valid_idxs = np.where(f_mask)[0]
+        start_i = int(valid_idxs[0]) if len(valid_idxs) > 0 else 0
+        end_i = int(valid_idxs[-1]) if len(valid_idxs) > 0 else n - 1
+    else:
+        start_i, end_i = 0, n - 1
 
+    # 路面中心線・法線ベクトル・縁石座標を算出
     cx = _smooth_closed_curve(x_ref, window=5)
     cy = _smooth_closed_curve(y_ref, window=5)
     dx = np.gradient(cx)
@@ -738,7 +709,6 @@ def plot_pseudo_circuit_map(
     tx, ty = dx / norm, dy / norm
     nx, ny = -ty, tx
     curvature = (dx * ddy - dy * ddx) / (norm ** 3)
-
     hw = track_width / 2.0
     if auto_scale_to_gps:
         curb_hug_shift = np.clip(curvature / max(curv_thresh, 1e-4), -1.0, 1.0) * (hw * 0.25)
@@ -750,307 +720,43 @@ def plot_pseudo_circuit_map(
     lx, ly = cx_road + nx * hw, cy_road + ny * hw
     rx, ry = cx_road - nx * hw, cy_road - ny * hw
 
-    # 1) アスファルト路面ポリゴン
-    road_x = np.concatenate([lx, rx[::-1], [lx[0]]])
-    road_y = np.concatenate([ly, ry[::-1], [ly[0]]])
-    fig.add_trace(go.Scatter(
-        x=road_x, y=road_y,
-        fill="toself",
-        fillcolor="#2f333a",
-        line=dict(color="rgba(0,0,0,0)", width=0),
-        hoverinfo="skip", showlegend=False,
-    ))
-
-    # 2) コース端の白線（トラックリミット）
-    fig.add_trace(go.Scatter(
-        x=np.append(lx, lx[0]), y=np.append(ly, ly[0]),
-        mode="lines",
-        line=dict(color="rgba(255,255,255,0.8)", width=1.4),
-        hoverinfo="skip", showlegend=False,
-    ))
-    fig.add_trace(go.Scatter(
-        x=np.append(rx, rx[0]), y=np.append(ry, ry[0]),
-        mode="lines",
-        line=dict(color="rgba(255,255,255,0.8)", width=1.4),
-        hoverinfo="skip", showlegend=False,
-    ))
-
-    # 3) 縁石の描画
     curb_w = max(1.8, track_width * 0.22)
+    curbs_payload = []
     if show_curbs:
-        n = len(cx)
         if curb_defs:
-            for c_name, d_s, d_e, side_str, col1, col2 in curb_defs:
+            for _, d_s, d_e, side_str, col1, col2 in curb_defs:
                 mask = (dist >= d_s) & (dist <= d_e)
                 idxs = np.where(mask)[0]
                 if len(idxs) < 2:
                     continue
-                if side_str == "left":
-                    side, bx, by = 1, lx, ly
-                else:
-                    side, bx, by = -1, rx, ry
-                c1_x, c1_y = [], []
-                c2_x, c2_y = [], []
+                side, bx, by = (1, lx, ly) if side_str == "left" else (-1, rx, ry)
                 for k, i in enumerate(idxs[:-1]):
                     j = idxs[k + 1]
-                    seg_x = [bx[i], bx[j], bx[j] + side * nx[j] * curb_w, bx[i] + side * nx[i] * curb_w, None]
-                    seg_y = [by[i], by[j], by[j] + side * ny[j] * curb_w, by[i] + side * ny[i] * curb_w, None]
-                    if (k // 2) % 2 == 0:
-                        c1_x.extend(seg_x)
-                        c1_y.extend(seg_y)
-                    else:
-                        c2_x.extend(seg_x)
-                        c2_y.extend(seg_y)
-                if c1_x:
-                    fig.add_trace(go.Scatter(
-                        x=c1_x, y=c1_y, mode="lines",
-                        line=dict(color=col1, width=4.0),
-                        hoverinfo="skip", showlegend=False,
-                    ))
-                if c2_x:
-                    fig.add_trace(go.Scatter(
-                        x=c2_x, y=c2_y, mode="lines",
-                        line=dict(color=col2, width=4.0),
-                        hoverinfo="skip", showlegend=False,
-                    ))
+                    col = col1 if ((k // 2) % 2 == 0) else col2
+                    curbs_payload.append({
+                        "color": col,
+                        "pts": [
+                            [round(float(bx[i]), 1), round(float(by[i]), 1)],
+                            [round(float(bx[j]), 1), round(float(by[j]), 1)],
+                            [round(float(bx[j] + side * nx[j] * curb_w), 1), round(float(by[j] + side * ny[j] * curb_w), 1)],
+                            [round(float(bx[i] + side * nx[i] * curb_w), 1), round(float(by[i] + side * ny[i] * curb_w), 1)],
+                        ],
+                    })
         else:
-            for side, bx, by, mask in [
-                (1, lx, ly, curvature > curv_thresh),
-                (-1, rx, ry, curvature < -curv_thresh),
-            ]:
+            for side, bx, by, mask in [(1, lx, ly, curvature > curv_thresh), (-1, rx, ry, curvature < -curv_thresh)]:
                 idxs = np.where(mask)[0]
-                if len(idxs) == 0:
-                    continue
-                c1_x, c1_y = [], []
-                c2_x, c2_y = [], []
                 for i in idxs:
                     j = (i + 1) % n
-                    seg_x = [bx[i], bx[j], bx[j] + side * nx[j] * curb_w, bx[i] + side * nx[i] * curb_w, None]
-                    seg_y = [by[i], by[j], by[j] + side * ny[j] * curb_w, by[i] + side * ny[i] * curb_w, None]
-                    if (i // 2) % 2 == 0:
-                        c1_x.extend(seg_x)
-                        c1_y.extend(seg_y)
-                    else:
-                        c2_x.extend(seg_x)
-                        c2_y.extend(seg_y)
-                if c1_x:
-                    fig.add_trace(go.Scatter(
-                        x=c1_x, y=c1_y, mode="lines",
-                        line=dict(color=curb_color_1, width=3.5),
-                        hoverinfo="skip", showlegend=False,
-                    ))
-                if c2_x:
-                    fig.add_trace(go.Scatter(
-                        x=c2_x, y=c2_y, mode="lines",
-                        line=dict(color=curb_color_2, width=3.5),
-                        hoverinfo="skip", showlegend=False,
-                    ))
-
-    # 4) ロス1〜3位（ワースト上位3区間）ハイライト
-    if worst_segs:
-        for seg in reversed(worst_segs[:3]):
-            rank = seg.get("rank", 1)
-            line_col, _, _, _ = LOSS_RANK_STYLES.get(rank, LOSS_RANK_STYLES[1])
-            w_mask = (dist >= seg["start_m"]) & (dist <= seg["end_m"])
-            if np.any(w_mask):
-                fig.add_trace(go.Scatter(
-                    x=x_ref[w_mask], y=y_ref[w_mask],
-                    mode="lines",
-                    line=dict(color=line_col, width=7 if rank == 1 else 6),
-                    hoverinfo="skip", showlegend=False,
-                ))
-
-    # 5) ターゲットのGPSライン
-    if show_tgt_line:
-        fig.add_trace(go.Scatter(
-            x=x_tgt, y=y_tgt,
-            mode="lines",
-            line=dict(color="rgba(255, 213, 79, 0.65)", width=1.6, dash="dot"),
-            hoverinfo="skip", showlegend=False,
-        ))
-
-    # 6) リファレンスのGPSライン
-    fig.add_trace(go.Scatter(
-        x=x_ref, y=y_ref,
-        mode="lines",
-        line=dict(color="#38d39f", width=2.2),
-        hoverinfo="skip", showlegend=False,
-    ))
-
-    # 7) S/F ライン
-    fig.add_trace(go.Scatter(
-        x=[lx[0], rx[0]], y=[ly[0], ry[0]],
-        mode="lines",
-        line=dict(color="#f5c542", width=3.5),
-        hoverinfo="skip", showlegend=False,
-    ))
-
-    if focus_range is not None:
-        base_span = max(focus_range[0][1] - focus_range[0][0], focus_range[1][1] - focus_range[1][0])
-    else:
-        base_span = max(float(np.nanmax(road_x) - np.nanmin(road_x)), float(np.nanmax(road_y) - np.nanmin(road_y)), 200.0)
-
-    min_track_clearance = hw + curb_w + max(base_span * 0.085, 24.0)
-    min_label_dist = max(base_span * 0.11, 52.0)
-    base_dist = max(base_span * 0.12, 46.0)
-    max_dist = max(base_span * 0.34, 220.0)
-    step_dist = max(base_span * 0.03, 16.0)
-
-    placed_label_pts = []
-    callout_xs, callout_ys = [], []
-
-    # S/F ラベル（全体表示時のみ）
-    if focus_range is None:
-        sf_ax, sf_ay = _compute_safe_callout_pos(
-            float(cx_road[0]), float(cy_road[0]), float(nx[0]), float(ny[0]),
-            cx_road, cy_road, placed_label_pts,
-            min_track_clearance, min_label_dist, base_dist, max_dist, step_dist
-        )
-        placed_label_pts.append((sf_ax, sf_ay))
-        callout_xs.append(sf_ax)
-        callout_ys.append(sf_ay)
-        fig.add_annotation(
-            x=float(cx_road[0]), y=float(cy_road[0]),
-            ax=sf_ax, ay=sf_ay, axref="x", ayref="y",
-            text="<b>S/F</b>",
-            showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor="#f5c542",
-            font=dict(color="#f5c542", size=10 if compact_layout else 11),
-            bgcolor="rgba(20, 22, 28, 0.92)",
-            bordercolor="#f5c542", borderwidth=1, borderpad=2,
-        )
-
-    # ロス1〜3位（ワースト上位3区間）ラベル
-    if worst_segs:
-        for seg in worst_segs[:3]:
-            rank = seg.get("rank", 1)
-            _, border_col, font_col, bg_col = LOSS_RANK_STYLES.get(rank, LOSS_RANK_STYLES[1])
-            w_mask = (dist >= seg["start_m"]) & (dist <= seg["end_m"])
-            if np.any(w_mask):
-                w_idxs = np.where(w_mask)[0]
-                mid_i = int(w_idxs[len(w_idxs) // 2])
-                ax_x, ax_y = float(x_ref[mid_i]), float(y_ref[mid_i])
-                if focus_range is not None:
-                    if not (focus_range[0][0] <= ax_x <= focus_range[0][1] and focus_range[1][0] <= ax_y <= focus_range[1][1]):
-                        continue
-                w_ax, w_ay = _compute_safe_callout_pos(
-                    ax_x, ax_y, float(nx[mid_i]), float(ny[mid_i]),
-                    cx_road, cy_road, placed_label_pts,
-                    min_track_clearance, min_label_dist, base_dist * (1.2 + 0.1 * (rank - 1)), max_dist, step_dist
-                )
-                placed_label_pts.append((w_ax, w_ay))
-                callout_xs.append(w_ax)
-                callout_ys.append(w_ay)
-                fig.add_annotation(
-                    x=ax_x, y=ax_y,
-                    ax=w_ax, ay=w_ay, axref="x", ayref="y",
-                    text=f"<b>ロス{rank}位 (+{seg['time_loss_sec']}s)</b>",
-                    showarrow=True, arrowhead=2, arrowsize=0.9, arrowwidth=1.5,
-                    arrowcolor=border_col,
-                    font=dict(color=font_col, size=9 if compact_layout else 11),
-                    bgcolor=bg_col,
-                    bordercolor=border_col, borderwidth=1, borderpad=2 if compact_layout else 3,
-                )
-
-    # 8) コーナーラベル（拡大時は画面外をスキップしてDOM負荷を削減）
-    if corner_defs:
-        for name, d_start, d_end in corner_defs:
-            mask = (dist >= d_start) & (dist <= d_end)
-            if not np.any(mask):
-                continue
-            idxs = np.where(mask)[0]
-            min_idx = idxs[int(np.argmin(speed_ref[idxs]))]
-            ax_x, ax_y = float(x_ref[min_idx]), float(y_ref[min_idx])
-            if focus_range is not None:
-                if not (focus_range[0][0] <= ax_x <= focus_range[0][1] and focus_range[1][0] <= ax_y <= focus_range[1][1]):
-                    continue
-            v_min_ref = float(speed_ref[min_idx])
-            v_min_tgt = float(np.min(speed_tgt[idxs]))
-            dv = v_min_tgt - v_min_ref
-            badge_color = speed_diff_color(dv, thresh=0.2)
-            status_text = speed_diff_status(dv, thresh=0.2)
-            if focus_range is not None:
-                label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f} ({dv:+.1f}km/h)<br>{status_text}"
-            else:
-                label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f} ({dv:+.1f}km/h)"
-
-            c_ax, c_ay = _compute_safe_callout_pos(
-                ax_x, ax_y, float(nx[min_idx]), float(ny[min_idx]),
-                cx_road, cy_road, placed_label_pts,
-                min_track_clearance, min_label_dist, base_dist, max_dist, step_dist
-            )
-            placed_label_pts.append((c_ax, c_ay))
-            callout_xs.append(c_ax)
-            callout_ys.append(c_ay)
-
-            fig.add_trace(go.Scatter(
-                x=[ax_x], y=[ax_y],
-                mode="markers",
-                marker=dict(size=6, color=badge_color),
-                hoverinfo="skip", showlegend=False,
-            ))
-            fig.add_annotation(
-                x=ax_x, y=ax_y,
-                ax=c_ax, ay=c_ay, axref="x", ayref="y",
-                text=label,
-                showarrow=True, arrowhead=2, arrowsize=0.8, arrowwidth=1.2,
-                arrowcolor=badge_color,
-                font=dict(color=badge_color, size=8 if compact_layout else 10),
-                bgcolor="rgba(17, 19, 24, 0.92)",
-                bordercolor=badge_color, borderwidth=1, borderpad=2 if compact_layout else 3,
-            )
-
-    # 9) 現在位置マーカー＆アニメーションフレーム（コマ数増量＋速度表示復活＋実時間1倍速対応）
-    if focus_dist_range is not None:
-        f_mask = (dist >= focus_dist_range[0]) & (dist <= focus_dist_range[1])
-        valid_pool = np.where(f_mask)[0]
-        if len(valid_pool) < 2:
-            valid_pool = np.arange(len(x_ref))
-    else:
-        valid_pool = np.arange(len(x_ref))
-
-    max_frames = 120 if focus_dist_range is not None else 180
-    n_frames = min(max_frames, len(valid_pool))
-    frame_indices = valid_pool[np.linspace(0, len(valid_pool) - 1, n_frames, dtype=int)].tolist()
-
-    if elapsed_time_ref is not None and len(valid_pool) > 1:
-        seg_times = elapsed_time_ref[valid_pool]
-        total_seg_sec = float(np.nanmax(seg_times) - np.nanmin(seg_times))
-        if total_seg_sec <= 0 or not np.isfinite(total_seg_sec):
-            total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
-    else:
-        total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
-
-    dur_1x_ms = max(25, int((total_seg_sec * 1000.0) / max(1, n_frames - 1)))
-    dur_2x_ms = max(16, dur_1x_ms // 2)
-
-    init_idx = current_idx if current_idx in valid_pool else frame_indices[0]
-    fig.add_trace(go.Scatter(
-        x=[float(x_ref[init_idx])],
-        y=[float(y_ref[init_idx])],
-        mode="markers+text",
-        marker=dict(size=13, color="#38d39f", line=dict(color="#ffffff", width=2)),
-        text=[f"{speed_ref[init_idx]:.0f} km/h"],
-        textposition="top center",
-        textfont=dict(color="#ffffff", size=12 if compact_layout else 13),
-        hoverinfo="skip",
-        showlegend=False,
-    ))
-    moving_trace_idx = len(fig.data) - 1
-
-    # 座標＋速度テキストを毎フレーム更新（滑らかさ優先）
-    frames = [
-        go.Frame(
-            data=[{
-                "x": [float(x_ref[i])],
-                "y": [float(y_ref[i])],
-                "text": [f"{speed_ref[i]:.0f} km/h"],
-            }],
-            traces=[moving_trace_idx],
-            name=str(i),
-        )
-        for i in frame_indices
-    ]
-    fig.frames = frames
+                    col = curb_color_1 if ((i // 2) % 2 == 0) else curb_color_2
+                    curbs_payload.append({
+                        "color": col,
+                        "pts": [
+                            [round(float(bx[i]), 1), round(float(by[i]), 1)],
+                            [round(float(bx[j]), 1), round(float(by[j]), 1)],
+                            [round(float(bx[j] + side * nx[j] * curb_w), 1), round(float(by[j] + side * ny[j] * curb_w), 1)],
+                            [round(float(bx[i] + side * nx[i] * curb_w), 1), round(float(by[i] + side * ny[i] * curb_w), 1)],
+                        ],
+                    })
 
     if focus_range is not None:
         zx_min, zx_max = focus_range[0]
@@ -1058,104 +764,318 @@ def plot_pseudo_circuit_map(
         span = max(zx_max - zx_min, zy_max - zy_min, 80.0)
         pad_x = span * (0.28 if compact_layout else 0.16)
         pad_y = span * (0.20 if compact_layout else 0.14)
-        x_range = [zx_min - pad_x, zx_max + pad_x]
-        y_range = [zy_min - pad_y, zy_max + pad_y]
-        fig_height = 460 if compact_layout else 540
+        bounds = [float(zx_min - pad_x), float(zx_max + pad_x), float(zy_min - pad_y), float(zy_max + pad_y)]
+        canvas_h = 440 if compact_layout else 520
     else:
-        extra_x = np.array(callout_xs) if callout_xs else np.array([])
-        extra_y = np.array(callout_ys) if callout_ys else np.array([])
-        if auto_scale_to_gps:
-            all_x = np.concatenate([x_ref, x_tgt, road_x, extra_x])
-            all_y = np.concatenate([y_ref, y_tgt, road_y, extra_y])
-        else:
-            all_x = np.concatenate([road_x, extra_x])
-            all_y = np.concatenate([road_y, extra_y])
+        all_x = np.concatenate([x_ref, x_tgt])
+        all_y = np.concatenate([y_ref, y_tgt])
         x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
         y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
-        x_pad = max((x_max - x_min) * 0.03, 14.0)
-        y_pad = max((y_max - y_min) * 0.04, 14.0)
-        x_range = [x_min - x_pad, x_max + x_pad]
-        y_range = [y_min - y_pad, y_max + y_pad]
-        span_x = max(x_range[1] - x_range[0], 1.0)
-        span_y = max(y_range[1] - y_range[0], 1.0)
-        aspect = (span_y / span_x) * max(0.5, float(y_scale_ratio))
-        fig_height = int(np.clip(aspect * (980 if compact_layout else 1150), 400, 650))
+        pad = max(x_max - x_min, y_max - y_min, 200.0) * 0.08
+        bounds = [x_min - pad, x_max + pad, y_min - pad, y_max + pad]
+        canvas_h = 400 if compact_layout else 520
 
-    frame_indices_str = [str(i) for i in frame_indices]
-    fig.update_layout(
-        template="plotly_dark",
-        paper_bgcolor="#111318",
-        plot_bgcolor="#1d2b1d",
-        xaxis=dict(
-            range=x_range,
-            showgrid=False, zeroline=False, showticklabels=False,
-            scaleanchor="y", scaleratio=float(y_scale_ratio),
-            domain=[0.0, 1.0],
-        ),
-        yaxis=dict(
-            range=y_range,
-            showgrid=False, zeroline=False, showticklabels=False,
-            domain=[0.14, 1.0],
-        ),
-        margin=dict(l=4, r=4, t=4, b=52),
-        height=fig_height,
-        autosize=True,
-        updatemenus=[dict(
-            type="buttons", showactive=False, direction="left",
-            x=0.01, y=0.01, xanchor="left", yanchor="bottom",
-            bgcolor="#1f3b4d", bordercolor="#38d39f",
-            font=dict(color="white", size=10 if compact_layout else 11),
-            buttons=[
-                dict(
-                    label="▶ 1x再生",
-                    method="animate",
-                    args=[
-                        frame_indices_str,
-                        {
-                            "frame": {"duration": dur_1x_ms, "redraw": False},
-                            "fromcurrent": True,
-                            "transition": {"duration": 0},
-                        },
-                    ],
-                ),
-                dict(
-                    label="▶ 2x",
-                    method="animate",
-                    args=[
-                        frame_indices_str,
-                        {
-                            "frame": {"duration": dur_2x_ms, "redraw": False},
-                            "fromcurrent": True,
-                            "transition": {"duration": 0},
-                        },
-                    ],
-                ),
-                dict(
-                    label="⏸ 停止",
-                    method="animate",
-                    args=[
-                        [None],
-                        {
-                            "frame": {"duration": 0, "redraw": False},
-                            "mode": "immediate",
-                            "transition": {"duration": 0},
-                        },
-                    ],
-                ),
-            ],
-        )],
-        sliders=[dict(
-            active=0,
-            x=0.40 if compact_layout else 0.24,
-            y=0.01,
-            len=0.58 if compact_layout else 0.74,
-            bgcolor="#262b36", bordercolor="#444b5a",
-            font=dict(color="#aaaaaa", size=9),
-            currentvalue=dict(visible=False),
-            steps=[dict(method="animate", args=[[str(i)], {"mode": "immediate", "frame": {"duration": 0, "redraw": False}, "transition": {"duration": 0}}], label="") for i in frame_indices],
-        )],
-    )
-    return fig
+    corners_payload = []
+    if corner_defs:
+        for name, d_s, d_e in corner_defs:
+            mask = (dist >= d_s) & (dist <= d_e)
+            if not np.any(mask):
+                continue
+            idxs = np.where(mask)[0]
+            min_i = idxs[int(np.argmin(speed_ref[idxs]))]
+            ax, ay = float(x_ref[min_i]), float(y_ref[min_i])
+            if not (bounds[0] <= ax <= bounds[1] and bounds[2] <= ay <= bounds[3]):
+                continue
+            vr = float(speed_ref[min_i])
+            vt = float(np.min(speed_tgt[idxs]))
+            dv = vt - vr
+            col = speed_diff_color(dv, thresh=0.2)
+            corners_payload.append({
+                "name": name, "x": round(ax, 1), "y": round(ay, 1),
+                "text": f"{vr:.0f}/{vt:.0f} ({dv:+.1f})", "color": col,
+            })
+
+    loss_payload = []
+    if worst_segs:
+        for seg in worst_segs[:3]:
+            rank = seg.get("rank", 1)
+            _, border_col, _, _ = LOSS_RANK_STYLES.get(rank, LOSS_RANK_STYLES[1])
+            w_mask = (dist >= seg["start_m"]) & (dist <= seg["end_m"])
+            w_idxs = np.where(w_mask)[0]
+            if len(w_idxs) > 1:
+                loss_payload.append({
+                    "color": border_col,
+                    "pts": [[round(float(x_ref[i]), 1), round(float(y_ref[i]), 1)] for i in w_idxs],
+                })
+
+    t_arr = elapsed_time_ref if elapsed_time_ref is not None else np.linspace(0, 120, n)
+    payload = {
+        "xr": [round(float(v), 1) for v in x_ref],
+        "yr": [round(float(v), 1) for v in y_ref],
+        "xt": [round(float(v), 1) for v in x_tgt],
+        "yt": [round(float(v), 1) for v in y_tgt],
+        "vr": [round(float(v), 1) for v in speed_ref],
+        "vt": [round(float(v), 1) for v in speed_tgt],
+        "t": [round(float(v), 3) for v in t_arr],
+        "sf": [[round(float(lx[0]), 1), round(float(ly[0]), 1)], [round(float(rx[0]), 1), round(float(ry[0]), 1)]],
+        "bounds": bounds,
+        "yScale": float(y_scale_ratio),
+        "trackWidth": float(track_width),
+        "showTgt": bool(show_tgt_line),
+        "curbs": curbs_payload,
+        "corners": corners_payload,
+        "losses": loss_payload,
+        "startIdx": start_i,
+        "endIdx": end_i,
+        "initIdx": int(np.clip(current_idx, start_i, end_i)),
+    }
+
+    html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <style>
+        body {{ margin: 0; padding: 0; background: #111318; font-family: -apple-system, BlinkMacSystemFont, sans-serif; overflow: hidden; }}
+        .wrap {{ display: flex; flex-direction: column; width: 100%; background: #111318; border-radius: 8px; }}
+        canvas {{ width: 100%; height: {canvas_h}px; display: block; background: #1d2b1d; border-radius: 8px 8px 0 0; }}
+        .ctrl {{
+          display: flex; align-items: center; gap: 6px; padding: 8px 8px;
+          background: #111318; border-top: 1px solid #30363d;
+        }}
+        button {{
+          background: #1f3b4d; color: #fff; border: 1px solid #38d39f; border-radius: 6px;
+          padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+        }}
+        button:active {{ opacity: 0.8; }}
+        input[type=range] {{ flex: 1; accent-color: #38d39f; }}
+        .spd-badge {{
+          min-width: 72px; text-align: right; font-size: 12px; font-weight: 700; color: #38d39f;
+          font-variant-numeric: tabular-nums;
+        }}
+      </style>
+    </head>
+    <body>
+      <div class="wrap">
+        <canvas id="cv"></canvas>
+        <div class="ctrl">
+          <button id="play1x">▶ 1x</button>
+          <button id="play2x">▶ 2x</button>
+          <button id="pauseBtn">⏸ 停止</button>
+          <input id="slider" type="range" min="{start_i}" max="{end_i}" value="{int(np.clip(current_idx, start_i, end_i))}">
+          <div class="spd-badge" id="spdBadge">-- km/h</div>
+        </div>
+      </div>
+      <script>
+        const D = {json.dumps(payload)};
+        const cv = document.getElementById('cv');
+        const ctx = cv.getContext('2d');
+        const off = document.createElement('canvas');
+        const octx = off.getContext('2d');
+        const slider = document.getElementById('slider');
+        const spdBadge = document.getElementById('spdBadge');
+
+        let dpr = Math.min(window.devicePixelRatio || 1, 2);
+        let W = 0, H = 0, scale = 1, ox = 0, oy = 0;
+
+        function toScreen(x, y) {{
+          return [ox + (x - D.bounds[0]) * scale, oy + (D.bounds[3] - y) * scale * D.yScale];
+        }}
+
+        function buildBg() {{
+          const rect = cv.getBoundingClientRect();
+          W = Math.max(300, Math.floor(rect.width));
+          H = Math.max(200, Math.floor(rect.height));
+          cv.width = off.width = W * dpr;
+          cv.height = off.height = H * dpr;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+          const bw = D.bounds[1] - D.bounds[0];
+          const bh = (D.bounds[3] - D.bounds[2]) * D.yScale;
+          scale = Math.min((W - 24) / bw, (H - 24) / bh);
+          ox = (W - bw * scale) / 2;
+          oy = (H - bh * scale) / 2;
+
+          octx.fillStyle = '#1d2b1d';
+          octx.fillRect(0, 0, W, H);
+
+          // 縁石
+          for (const cb of D.curbs) {{
+            octx.beginPath();
+            cb.pts.forEach((p, idx) => {{
+              const [sx, sy] = toScreen(p[0], p[1]);
+              if (idx === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+            }});
+            octx.closePath();
+            octx.fillStyle = cb.color;
+            octx.fill();
+          }}
+
+          // 路面
+          octx.lineCap = 'round';
+          octx.lineJoin = 'round';
+          octx.beginPath();
+          for (let i = 0; i < D.xr.length; i++) {{
+            const [sx, sy] = toScreen(D.xr[i], D.yr[i]);
+            if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+          }}
+          octx.strokeStyle = '#2f333a';
+          octx.lineWidth = Math.max(8, D.trackWidth * scale);
+          octx.stroke();
+
+          // ロス1〜3位ハイライト
+          for (const ls of D.losses) {{
+            octx.beginPath();
+            ls.pts.forEach((p, idx) => {{
+              const [sx, sy] = toScreen(p[0], p[1]);
+              if (idx === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+            }});
+            octx.strokeStyle = ls.color;
+            octx.globalAlpha = 0.72;
+            octx.lineWidth = Math.max(4, D.trackWidth * scale * 0.45);
+            octx.stroke();
+            octx.globalAlpha = 1.0;
+          }}
+
+          // ターゲットライン（点線）
+          if (D.showTgt) {{
+            octx.beginPath();
+            octx.setLineDash([4, 4]);
+            for (let i = 0; i < D.xt.length; i++) {{
+              const [sx, sy] = toScreen(D.xt[i], D.yt[i]);
+              if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+            }}
+            octx.strokeStyle = 'rgba(255, 213, 79, 0.75)';
+            octx.lineWidth = 1.6;
+            octx.stroke();
+            octx.setLineDash([]);
+          }}
+
+          // リファレンスライン（実線）
+          octx.beginPath();
+          for (let i = 0; i < D.xr.length; i++) {{
+            const [sx, sy] = toScreen(D.xr[i], D.yr[i]);
+            if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+          }}
+          octx.strokeStyle = '#38d39f';
+          octx.lineWidth = 2.0;
+          octx.stroke();
+
+          // S/Fライン
+          const [sf1x, sf1y] = toScreen(D.sf[0][0], D.sf[0][1]);
+          const [sf2x, sf2y] = toScreen(D.sf[1][0], D.sf[1][1]);
+          octx.beginPath();
+          octx.moveTo(sf1x, sf1y); octx.lineTo(sf2x, sf2y);
+          octx.strokeStyle = '#f5c542';
+          octx.lineWidth = 3.5;
+          octx.stroke();
+
+          // コーナーラベル
+          octx.font = 'bold 10px sans-serif';
+          for (const c of D.corners) {{
+            const [sx, sy] = toScreen(c.x, c.y);
+            octx.fillStyle = c.color;
+            octx.beginPath(); octx.arc(sx, sy, 3.5, 0, Math.PI * 2); octx.fill();
+            const txt = c.name + ' ' + c.text;
+            const tw = octx.measureText(txt).width + 8;
+            octx.fillStyle = 'rgba(17,19,24,0.88)';
+            octx.fillRect(sx - tw / 2, sy - 22, tw, 15);
+            octx.strokeStyle = c.color;
+            octx.lineWidth = 1;
+            octx.strokeRect(sx - tw / 2, sy - 22, tw, 15);
+            octx.fillStyle = c.color;
+            octx.textAlign = 'center';
+            octx.textBaseline = 'middle';
+            octx.fillText(txt, sx, sy - 14.5);
+          }}
+        }}
+
+        let curTime = D.t[D.initIdx];
+        let playing = false;
+        let speedMul = 1.0;
+        let lastTs = null;
+
+        function drawFrame(tVal) {{
+          let i = D.startIdx;
+          while (i < D.endIdx && D.t[i + 1] < tVal) i++;
+          const i2 = Math.min(i + 1, D.endIdx);
+          const dt = Math.max(0.0001, D.t[i2] - D.t[i]);
+          const f = Math.max(0, Math.min(1, (tVal - D.t[i]) / dt));
+
+          const x = D.xr[i] + (D.xr[i2] - D.xr[i]) * f;
+          const y = D.yr[i] + (D.yr[i2] - D.yr[i]) * f;
+          const vr = D.vr[i] + (D.vr[i2] - D.vr[i]) * f;
+          const vt = D.vt[i] + (D.vt[i2] - D.vt[i]) * f;
+          const dv = vt - vr;
+          const col = dv > 0.2 ? '#38d39f' : (dv < -0.2 ? '#ff5c5c' : '#d0d7de');
+
+          ctx.clearRect(0, 0, W, H);
+          ctx.drawImage(off, 0, 0, W, H);
+
+          const [sx, sy] = toScreen(x, y);
+          ctx.beginPath();
+          ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+          ctx.fillStyle = '#38d39f';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+
+          const label = Math.round(vr) + ' km/h';
+          ctx.font = 'bold 12px sans-serif';
+          const lw = ctx.measureText(label).width + 10;
+          ctx.fillStyle = 'rgba(17,19,24,0.9)';
+          ctx.fillRect(sx - lw / 2, sy - 28, lw, 18);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(sx - lw / 2, sy - 28, lw, 18);
+          ctx.fillStyle = col;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, sx, sy - 19);
+
+          slider.value = i;
+          spdBadge.textContent = Math.round(vr) + ' km/h';
+          spdBadge.style.color = col;
+        }}
+
+        function tick(ts) {{
+          if (!playing) {{ lastTs = null; return; }}
+          if (lastTs !== null) {{
+            const elapsedSec = (ts - lastTs) / 1000;
+            curTime += elapsedSec * speedMul;
+            if (curTime >= D.t[D.endIdx]) {{
+              curTime = D.t[D.startIdx];
+            }}
+          }}
+          lastTs = ts;
+          drawFrame(curTime);
+          requestAnimationFrame(tick);
+        }}
+
+        document.getElementById('play1x').onclick = () => {{
+          speedMul = 1.0; playing = true; lastTs = null; requestAnimationFrame(tick);
+        }};
+        document.getElementById('play2x').onclick = () => {{
+          speedMul = 2.0; playing = true; lastTs = null; requestAnimationFrame(tick);
+        }};
+        document.getElementById('pauseBtn').onclick = () => {{
+          playing = false; lastTs = null;
+        }};
+        slider.oninput = () => {{
+          playing = false; lastTs = null;
+          curTime = D.t[parseInt(slider.value)];
+          drawFrame(curTime);
+        }};
+
+        window.addEventListener('resize', () => {{ buildBg(); drawFrame(curTime); }});
+        buildBg();
+        drawFrame(curTime);
+      </script>
+    </body>
+    </html>
+    """
+    components.html(html, height=canvas_h + 54, scrolling=False)
 
 def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None, compact_layout=False):
     channels = [
@@ -1958,9 +1878,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# --- 擬似サーキット＋GPSデータ重ね合わせマップ ---
+# --- 擬似サーキット＋GPSデータ重ね合わせマップ（Canvas版 60fps 滑らか再生） ---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
-fig_map = plot_pseudo_circuit_map(
+render_canvas_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
     grid_dist, current_idx, active_corners, curb_defs=active_curbs,
     show_tgt_line=True, show_curbs=show_curbs,
@@ -1972,11 +1892,6 @@ fig_map = plot_pseudo_circuit_map(
     focus_range=focus_range,
     focus_dist_range=focus_dist_range,
     compact_layout=is_compact,
-)
-st.plotly_chart(
-    fig_map,
-    use_container_width=True,
-    config={"displayModeBar": False, "scrollZoom": False, "responsive": True},
 )
 
 # --- マップ直下のコーナーへワンタップ移動＆拡大ボタン（2行見出し＋縦長ボタン） ---

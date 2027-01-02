@@ -482,7 +482,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋吹き出し非干渉＆横長フルワイド擬似サーキット）
+# 3. グラフ描画コンポーネント（ミニマップ＋吹き出し非干渉＆ボトム差表示付き擬似サーキット）
 # ==============================================================================
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
@@ -545,13 +545,11 @@ def _compute_safe_callout_pos(anchor_x, anchor_y, nx_val, ny_val, cx_road, cy_ro
     candidates = []
     for sign in (1.0, -1.0):
         vx, vy = sign * nx_val, sign * ny_val
-        # コース重心から遠ざかる方向を優先
         test_x = anchor_x + vx * base_dist
         test_y = anchor_y + vy * base_dist
         dist_from_centroid = np.hypot(test_x - centroid_x, test_y - centroid_y)
         candidates.append((dist_from_centroid, vx, vy))
 
-    # 重心から遠い（外側の）方向を先に評価
     candidates.sort(key=lambda item: item[0], reverse=True)
 
     best_pos = (anchor_x + candidates[0][1] * base_dist, anchor_y + candidates[0][2] * base_dist)
@@ -597,10 +595,9 @@ def plot_pseudo_circuit_map(
     ddy = np.gradient(dy)
     norm = np.maximum(np.hypot(dx, dy), 1e-6)
     tx, ty = dx / norm, dy / norm
-    nx, ny = -ty, tx  # 進行方向に向かって左側が正の法線
+    nx, ny = -ty, tx
     curvature = (dx * ddy - dy * ddx) / (norm ** 3)
 
-    # コーナーではイン側縁石に寄って走行している前提で、中心線オフセットを曲率に応じて自動補正
     hw = track_width / 2.0
     if auto_scale_to_gps:
         curb_hug_shift = np.clip(curvature / max(curv_thresh, 1e-4), -1.0, 1.0) * (hw * 0.65)
@@ -803,7 +800,7 @@ def plot_pseudo_circuit_map(
                 bordercolor="#ce93d8", borderwidth=1, borderpad=3,
             )
 
-    # 8) コーナーラベル（コース上・縁石・既存ラベルにかからない外側へ自動配置）
+    # 8) コーナーラベル（ボトム速度＋色分け＋「±X.X km/h」のデジタル差分表示）
     if corner_defs:
         for name, d_start, d_end in corner_defs:
             mask = (dist >= d_start) & (dist <= d_end)
@@ -815,7 +812,7 @@ def plot_pseudo_circuit_map(
             v_min_tgt = float(np.min(speed_tgt[idxs]))
             dv = v_min_tgt - v_min_ref
             badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
-            label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f}kmh"
+            label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f} ({dv:+.1f}km/h)"
 
             c_ax, c_ay = _compute_safe_callout_pos(
                 float(x_ref[min_idx]), float(y_ref[min_idx]), float(nx[min_idx]), float(ny[min_idx]),
@@ -881,7 +878,6 @@ def plot_pseudo_circuit_map(
     trans_1x_ms = int(dur_1x_ms * 0.9)
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
-    # 画面いっぱい横長に引き延ばして表示（吹き出しも含めて見切れない範囲を算出）
     if focus_range is not None:
         x_range, y_range = focus_range
     else:
@@ -1650,7 +1646,6 @@ hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "la
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
-    # ミニマップは航空写真＋元の縮尺（zoom=13）を維持し、グラフ直上に配置
     st.plotly_chart(
         plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx),
         use_container_width=True,

@@ -24,10 +24,10 @@ st.markdown(
     """
     <style>
     .block-container {
-        padding-top: 1.5rem;
+        padding-top: 1.2rem;
         padding-bottom: 1.5rem;
-        padding-left: 1.5rem;
-        padding-right: 1.5rem;
+        padding-left: 1.0rem;
+        padding-right: 1.0rem;
         max-width: 100%;
     }
     /* コーナー移動ボタン等の文字が見切れないようにサイズ・余白を調整 */
@@ -56,7 +56,9 @@ st.markdown(
 # ==============================================================================
 # コースプリセット（公式名称・全長・縁石定義）
 # ※curbs: (区間名, 開始m, 終了m, サイド "left"/"right"（進行方向基準）, 色1, 色2)
-#   鈴鹿サーキットのイン側・アウト側縁石の位置・長さを全面見直し
+#   - 1コーナーと2コーナーを分割
+#   - ダンロップをNIPPOコーナーへ変更
+#   - デグナー1つ目の距離位置を整合
 # ==============================================================================
 TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
@@ -65,13 +67,14 @@ TRACK_PRESETS = {
         "default_car": "FF軽自動車 (N-ONE)",
         "default_track_width": 12.0,
         "corners": [
-            ("1-2コーナー", 520, 960),
+            ("1コーナー", 520, 740),
+            ("2コーナー", 750, 960),
             ("S字(1つ目)", 1000, 1120),
             ("S字(2つ目)", 1130, 1250),
             ("S字(3つ目)", 1260, 1380),
             ("逆バンク", 1400, 1680),
-            ("ダンロップ", 1720, 1960),
-            ("デグナー(1つ目)", 2020, 2240),
+            ("NIPPOコーナー", 1720, 1960),
+            ("デグナー(1つ目)", 2060, 2240),
             ("デグナー(2つ目)", 2250, 2480),
             ("ヘアピン", 2720, 2980),
             ("200R", 3150, 3450),
@@ -84,10 +87,11 @@ TRACK_PRESETS = {
             ("ホームストレート", 0, 500),
             ("西ストレート", 4180, 4750),
         ],
-        # 鈴鹿サーキット イン側・アウト側 縁石定義（全面見直し版）
+        # 鈴鹿サーキット イン側・アウト側 縁石定義
         "curbs": [
-            # 1-2コーナー（右コーナー群）
-            ("1コーナー イン", 580, 740, "right", "#e53935", "#f5f5f5"),
+            # 1コーナー（右）
+            ("1コーナー イン", 580, 730, "right", "#e53935", "#f5f5f5"),
+            # 2コーナー（右）
             ("2コーナー イン", 780, 930, "right", "#e53935", "#f5f5f5"),
             ("2コーナー 出口アウト", 890, 1010, "left", "#e53935", "#f5f5f5"),
             # S字（左→右→左）
@@ -101,13 +105,13 @@ TRACK_PRESETS = {
             # 逆バンク（右）
             ("逆バンク イン", 1440, 1630, "right", "#e53935", "#f5f5f5"),
             ("逆バンク 出口アウト", 1600, 1700, "left", "#e53935", "#f5f5f5"),
-            # ダンロップ（左）
-            ("ダンロップ イン", 1740, 1910, "left", "#e53935", "#f5f5f5"),
-            ("ダンロップ 出口アウト", 1880, 1995, "right", "#e53935", "#f5f5f5"),
-            # デグナー1（右）※進入アウト・イン・出口アウト（長め）
-            ("デグナー1 進入アウト", 1990, 2045, "left", "#e53935", "#f5f5f5"),
-            ("デグナー1 イン", 2040, 2140, "right", "#e53935", "#f5f5f5"),
-            ("デグナー1 出口アウト", 2115, 2245, "left", "#e53935", "#f5f5f5"),
+            # NIPPOコーナー（左）
+            ("NIPPO イン", 1740, 1910, "left", "#e53935", "#f5f5f5"),
+            ("NIPPO 出口アウト", 1880, 1995, "right", "#e53935", "#f5f5f5"),
+            # デグナー1（右）※位置整合
+            ("デグナー1 進入アウト", 2030, 2085, "left", "#e53935", "#f5f5f5"),
+            ("デグナー1 イン", 2080, 2170, "right", "#e53935", "#f5f5f5"),
+            ("デグナー1 出口アウト", 2145, 2245, "left", "#e53935", "#f5f5f5"),
             # デグナー2（右）※イン・出口アウト（立体交差手前まで）
             ("デグナー2 イン", 2270, 2380, "right", "#e53935", "#f5f5f5"),
             ("デグナー2 出口アウト", 2360, 2530, "left", "#e53935", "#f5f5f5"),
@@ -118,7 +122,7 @@ TRACK_PRESETS = {
             # 200R（右）
             ("200R イン", 3180, 3420, "right", "#e53935", "#f5f5f5"),
             ("200R 出口アウト", 3380, 3480, "left", "#e53935", "#f5f5f5"),
-            # スプーン（左複合）※入口イン・中間アウト・出口イン・出口アウト（長め）
+            # スプーン（左複合）※入口イン・中間アウト・出口イン・出口アウト
             ("スプーン入口 進入アウト", 3550, 3620, "right", "#e53935", "#f5f5f5"),
             ("スプーン入口 イン", 3610, 3800, "left", "#e53935", "#f5f5f5"),
             ("スプーン中間 アウト", 3780, 3870, "right", "#e53935", "#f5f5f5"),
@@ -478,7 +482,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋吹き出しラベル＆縁石完備の擬似サーキット）
+# 3. グラフ描画コンポーネント（ミニマップ＋吹き出し非干渉＆横長フルワイド擬似サーキット）
 # ==============================================================================
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
@@ -529,6 +533,51 @@ def _smooth_closed_curve(arr, window=5):
     pad = window // 2
     padded = np.concatenate([arr[-pad:], arr, arr[:pad]])
     return np.convolve(padded, k, mode="valid")
+
+def _compute_safe_callout_pos(anchor_x, anchor_y, nx_val, ny_val, cx_road, cy_road, placed_pts, min_track_clearance, min_label_dist, base_dist, max_dist, step_dist):
+    """
+    左右の法線方向からコース・縁石・既存ラベルと干渉しない
+    外側の安全な吹き出し座標 (ax, ay) を自動計算する（データ座標系）。
+    """
+    centroid_x = float(np.mean(cx_road))
+    centroid_y = float(np.mean(cy_road))
+
+    candidates = []
+    for sign in (1.0, -1.0):
+        vx, vy = sign * nx_val, sign * ny_val
+        # コース重心から遠ざかる方向を優先
+        test_x = anchor_x + vx * base_dist
+        test_y = anchor_y + vy * base_dist
+        dist_from_centroid = np.hypot(test_x - centroid_x, test_y - centroid_y)
+        candidates.append((dist_from_centroid, vx, vy))
+
+    # 重心から遠い（外側の）方向を先に評価
+    candidates.sort(key=lambda item: item[0], reverse=True)
+
+    best_pos = (anchor_x + candidates[0][1] * base_dist, anchor_y + candidates[0][2] * base_dist)
+    best_score = -1e9
+
+    for _, vx, vy in candidates:
+        d = base_dist
+        while d <= max_dist:
+            px = anchor_x + vx * d
+            py = anchor_y + vy * d
+            track_clear = float(np.min(np.hypot(cx_road - px, cy_road - py)))
+            if placed_pts:
+                label_clear = min(np.hypot(px - qx, py - qy) for qx, qy in placed_pts)
+            else:
+                label_clear = min_label_dist * 2.0
+
+            if track_clear >= min_track_clearance and label_clear >= min_label_dist:
+                return float(px), float(py)
+
+            score = min(track_clear - min_track_clearance, label_clear - min_label_dist)
+            if score > best_score:
+                best_score = score
+                best_pos = (float(px), float(py))
+            d += step_dist
+
+    return best_pos
 
 def plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist,
@@ -589,8 +638,8 @@ def plot_pseudo_circuit_map(
     ))
 
     # 3) 縁石の描画（イン側・アウト側を厳密に配置）
+    curb_w = max(1.8, track_width * 0.20)
     if show_curbs:
-        curb_w = max(1.8, track_width * 0.20)
         n = len(cx)
         if curb_defs:
             for c_name, d_s, d_e, side_str, col1, col2 in curb_defs:
@@ -669,18 +718,6 @@ def plot_pseudo_circuit_map(
                 line=dict(color="rgba(186, 104, 200, 0.75)", width=7),
                 hoverinfo="skip", showlegend=False,
             ))
-            w_idxs = np.where(w_mask)[0]
-            mid_i = int(w_idxs[len(w_idxs) // 2])
-            fig.add_annotation(
-                x=float(x_ref[mid_i]), y=float(y_ref[mid_i]),
-                text=f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>",
-                showarrow=True, arrowhead=2, arrowsize=1, arrowwidth=1.5,
-                arrowcolor="#ce93d8",
-                ax=0, ay=-38,
-                font=dict(color="#f3e5f5", size=11),
-                bgcolor="rgba(42, 22, 50, 0.9)",
-                bordercolor="#ce93d8", borderwidth=1, borderpad=3,
-            )
 
     # 5) 比較ラップ（Target）のGPSライン
     if show_tgt_line:
@@ -706,19 +743,68 @@ def plot_pseudo_circuit_map(
         line=dict(color="#f5c542", width=3.5),
         hoverinfo="skip", showlegend=False,
     ))
+
+    # コース全体スケールを算出して吹き出しの非干渉パラメータを決定
+    if focus_range is not None:
+        base_span = max(focus_range[0][1] - focus_range[0][0], focus_range[1][1] - focus_range[1][0])
+    else:
+        base_span = max(float(np.nanmax(road_x) - np.nanmin(road_x)), float(np.nanmax(road_y) - np.nanmin(road_y)), 200.0)
+
+    min_track_clearance = hw + curb_w + max(base_span * 0.045, 16.0)
+    min_label_dist = max(base_span * 0.09, 45.0)
+    base_dist = max(base_span * 0.08, 36.0)
+    max_dist = max(base_span * 0.28, 180.0)
+    step_dist = max(base_span * 0.025, 14.0)
+
+    placed_label_pts = []
+    callout_xs, callout_ys = [], []
+
+    # S/F ラベル（外側吹き出し）
+    sf_ax, sf_ay = _compute_safe_callout_pos(
+        float(cx_road[0]), float(cy_road[0]), float(nx[0]), float(ny[0]),
+        cx_road, cy_road, placed_label_pts,
+        min_track_clearance, min_label_dist, base_dist, max_dist, step_dist
+    )
+    placed_label_pts.append((sf_ax, sf_ay))
+    callout_xs.append(sf_ax)
+    callout_ys.append(sf_ay)
     fig.add_annotation(
-        x=float(lx[0]), y=float(ly[0]),
+        x=float(cx_road[0]), y=float(cy_road[0]),
+        ax=sf_ax, ay=sf_ay, axref="x", ayref="y",
         text="<b>S/F</b>",
         showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor="#f5c542",
-        ax=28, ay=-22,
         font=dict(color="#f5c542", size=11),
-        bgcolor="rgba(20, 22, 28, 0.9)",
+        bgcolor="rgba(20, 22, 28, 0.92)",
         bordercolor="#f5c542", borderwidth=1, borderpad=2,
     )
 
-    # 8) コーナーラベル（コース幅・縁石・走行ラインに重ならない外側吹き出し形式）
+    # ワースト区間ラベル（外側吹き出し）
+    if worst_seg is not None:
+        w_mask = (dist >= worst_seg["start_m"]) & (dist <= worst_seg["end_m"])
+        if np.any(w_mask):
+            w_idxs = np.where(w_mask)[0]
+            mid_i = int(w_idxs[len(w_idxs) // 2])
+            w_ax, w_ay = _compute_safe_callout_pos(
+                float(x_ref[mid_i]), float(y_ref[mid_i]), float(nx[mid_i]), float(ny[mid_i]),
+                cx_road, cy_road, placed_label_pts,
+                min_track_clearance, min_label_dist, base_dist * 1.2, max_dist, step_dist
+            )
+            placed_label_pts.append((w_ax, w_ay))
+            callout_xs.append(w_ax)
+            callout_ys.append(w_ay)
+            fig.add_annotation(
+                x=float(x_ref[mid_i]), y=float(y_ref[mid_i]),
+                ax=w_ax, ay=w_ay, axref="x", ayref="y",
+                text=f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>",
+                showarrow=True, arrowhead=2, arrowsize=0.9, arrowwidth=1.5,
+                arrowcolor="#ce93d8",
+                font=dict(color="#f3e5f5", size=11),
+                bgcolor="rgba(42, 22, 50, 0.92)",
+                bordercolor="#ce93d8", borderwidth=1, borderpad=3,
+            )
+
+    # 8) コーナーラベル（コース上・縁石・既存ラベルにかからない外側へ自動配置）
     if corner_defs:
-        callout_dist_px = 42 if focus_range is None else 56
         for name, d_start, d_end in corner_defs:
             mask = (dist >= d_start) & (dist <= d_end)
             if not np.any(mask):
@@ -731,25 +817,27 @@ def plot_pseudo_circuit_map(
             badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
             label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f}kmh"
 
-            # コーナーのカーブ外側（法線ベクトルと逆向き）へ吹き出しを配置
-            out_sign = -1.0 if curvature[min_idx] > 0 else 1.0
-            ax_px = float(out_sign * nx[min_idx] * callout_dist_px)
-            ay_px = float(-out_sign * ny[min_idx] * callout_dist_px)
+            c_ax, c_ay = _compute_safe_callout_pos(
+                float(x_ref[min_idx]), float(y_ref[min_idx]), float(nx[min_idx]), float(ny[min_idx]),
+                cx_road, cy_road, placed_label_pts,
+                min_track_clearance, min_label_dist, base_dist, max_dist, step_dist
+            )
+            placed_label_pts.append((c_ax, c_ay))
+            callout_xs.append(c_ax)
+            callout_ys.append(c_ay)
 
-            # 小さなアンカー点のみコース上に表示
             fig.add_trace(go.Scatter(
                 x=[float(x_ref[min_idx])], y=[float(y_ref[min_idx])],
                 mode="markers",
                 marker=dict(size=6, color=badge_color),
                 hoverinfo="skip", showlegend=False,
             ))
-            # 吹き出しラベル（引き出し線付き）
             fig.add_annotation(
                 x=float(x_ref[min_idx]), y=float(y_ref[min_idx]),
+                ax=c_ax, ay=c_ay, axref="x", ayref="y",
                 text=label,
                 showarrow=True, arrowhead=2, arrowsize=0.8, arrowwidth=1.2,
                 arrowcolor=badge_color,
-                ax=ax_px, ay=ay_px,
                 font=dict(color=badge_color, size=10),
                 bgcolor="rgba(17, 19, 24, 0.92)",
                 bordercolor=badge_color, borderwidth=1, borderpad=3,
@@ -793,18 +881,22 @@ def plot_pseudo_circuit_map(
     trans_1x_ms = int(dur_1x_ms * 0.9)
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
+    # 画面いっぱい横長に引き延ばして表示（吹き出しも含めて見切れない範囲を算出）
     if focus_range is not None:
         x_range, y_range = focus_range
     else:
+        extra_x = np.array(callout_xs) if callout_xs else np.array([])
+        extra_y = np.array(callout_ys) if callout_ys else np.array([])
         if auto_scale_to_gps:
-            all_x = np.concatenate([x_ref, x_tgt, road_x])
-            all_y = np.concatenate([y_ref, y_tgt, road_y])
+            all_x = np.concatenate([x_ref, x_tgt, road_x, extra_x])
+            all_y = np.concatenate([y_ref, y_tgt, road_y, extra_y])
         else:
-            all_x, all_y = road_x, road_y
+            all_x = np.concatenate([road_x, extra_x])
+            all_y = np.concatenate([road_y, extra_y])
         x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
         y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
-        x_pad = max((x_max - x_min) * 0.08, 30.0)
-        y_pad = max((y_max - y_min) * 0.10, 30.0)
+        x_pad = max((x_max - x_min) * 0.05, 25.0)
+        y_pad = max((y_max - y_min) * 0.07, 25.0)
         x_range = [x_min - x_pad, x_max + x_pad]
         y_range = [y_min - y_pad, y_max + y_pad]
 
@@ -823,7 +915,8 @@ def plot_pseudo_circuit_map(
             constrain="domain",
         ),
         margin=dict(l=0, r=0, t=0, b=48),
-        height=600,
+        height=720,
+        autosize=True,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
             x=0.01, y=-0.01, bgcolor="#1f3b4d", bordercolor="#38d39f",
@@ -835,7 +928,7 @@ def plot_pseudo_circuit_map(
             ],
         )],
         sliders=[dict(
-            active=0, x=0.20, y=-0.01, len=0.79,
+            active=0, x=0.18, y=-0.01, len=0.81,
             bgcolor="#262b36", bordercolor="#444b5a",
             font=dict(color="#aaaaaa", size=9),
             currentvalue=dict(visible=False),
@@ -1483,10 +1576,10 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
         zy = np.concatenate([y_ref[z_mask], y_tgt[z_mask]])
         zx_min, zx_max = float(np.nanmin(zx)), float(np.nanmax(zx))
         zy_min, zy_max = float(np.nanmin(zy)), float(np.nanmax(zy))
-        pad = max(zx_max - zx_min, zy_max - zy_min, 60.0) * 0.25
+        pad = max(zx_max - zx_min, zy_max - zy_min, 60.0) * 0.35
         focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
 
-# --- 擬似サーキット＋GPSデータ重ね合わせマップ ---
+# --- 擬似サーキット＋GPSデータ重ね合わせマップ（フルワイド横長表示）---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,

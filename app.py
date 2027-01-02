@@ -988,13 +988,12 @@ def render_canvas_circuit_map(
           display: flex; align-items: center; justify-content: center;
         }}
         .zoom-btn:hover {{ background: rgba(48, 54, 61, 0.95); }}
-        /* 拡大・移動中に左上に常時フロート表示される目立つリセットボタン */
         .floating-reset-btn {{
-          position: absolute; top: 8px; left: 8px; z-index: 15;
-          background: rgba(31, 59, 77, 0.94); color: #e0f2fe; border: 1.5px solid #38d39f;
-          border-radius: 999px; padding: 5px 12px; font-size: 11px; font-weight: 700;
-          cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.45);
-          display: none; align-items: center; gap: 4px;
+          position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 20;
+          background: #0f172a; color: #38d39f; border: 2px solid #38d39f;
+          border-radius: 999px; padding: 6px 16px; font-size: 12px; font-weight: 700;
+          cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.60);
+          display: none; align-items: center; gap: 6px; white-space: nowrap;
         }}
         .floating-reset-btn.visible {{ display: inline-flex; }}
         .zoom-badge {{
@@ -1417,11 +1416,13 @@ def render_canvas_circuit_map(
           document.getElementById('playBoth').classList.toggle('active', mode === 'both');
         }}
 
-        // ズーム倍率にかかわらず、常に実時間1.0x（ログの1秒＝現実の1秒）で進行
+        // 拡大時に画面上の移動が速く見えないよう、ズーム倍率に応じて進行速度を補正
         function tick(ts) {{
           if (!playRef && !playTgt) {{ lastTs = null; return; }}
           if (lastTs !== null) {{
-            const elapsedSec = Math.min((ts - lastTs) / 1000, 0.05);
+            const rawElapsed = Math.min((ts - lastTs) / 1000, 0.05);
+            const zoomDamp = viewZoom > 1.0 ? (1.0 / viewZoom) : 1.0;
+            const elapsedSec = rawElapsed * zoomDamp;
             if (playRef) {{
               curTimeRef += elapsedSec;
               if (curTimeRef >= D.tr[D.endIdx]) curTimeRef = D.tr[D.startIdx];
@@ -1985,10 +1986,11 @@ if uploaded_logo is not None:
 else:
     logo_bytes, logo_mime = _read_first_existing(LOGO_CANDIDATES)
 
-# 画面左寄せ固定ロゴ（元画像の縦横比をそのまま維持）
-fixed_logo_bytes, fixed_logo_mime = _read_first_existing(FIXED_LOGO_CANDIDATES)
-if fixed_logo_bytes is None:
+# 画面左寄せ固定ロゴ（アップロードロゴ最優先・元画像の縦横比をそのまま維持）
+if logo_bytes is not None:
     fixed_logo_bytes, fixed_logo_mime = logo_bytes, logo_mime
+else:
+    fixed_logo_bytes, fixed_logo_mime = _read_first_existing(FIXED_LOGO_CANDIDATES)
 
 if fixed_logo_bytes:
     _b64_fixed_logo = base64.b64encode(fixed_logo_bytes).decode("utf-8")
@@ -2001,21 +2003,20 @@ st.markdown(
     <style>
     .whisk-topbar-logo {{
         position: fixed;
-        top: 0.45rem;
+        top: 0.4rem;
         left: 3.4rem;
         z-index: 1000001;
         display: flex;
         align-items: center;
-        height: 2.2rem;
         pointer-events: none;
     }}
     .whisk-topbar-logo img {{
-        height: 1.85rem;
+        height: auto;
         width: auto;
-        max-width: none;
+        max-height: 2.1rem;
+        max-width: 240px;
+        object-fit: contain;
         display: block;
-        border-radius: 4px;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
     }}
     .whisk-topbar-text {{
         font-size: 0.95rem;
@@ -2026,13 +2027,12 @@ st.markdown(
     }}
     @media (max-width: 768px) {{
         .whisk-topbar-logo {{
-            top: 0.48rem;
+            top: 0.45rem;
             left: 3.0rem;
         }}
         .whisk-topbar-logo img {{
-            height: 1.5rem;
-            width: auto;
-            max-width: none;
+            max-height: 1.6rem;
+            max-width: 170px;
         }}
     }}
     </style>

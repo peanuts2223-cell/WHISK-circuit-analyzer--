@@ -19,40 +19,43 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化（10ラップ一括表示）
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化（10ラップ以上一括表示）
 st.markdown(
     """
     <style>
     .block-container {
-        padding-top: 0.6rem;
+        padding-top: 0.5rem;
         padding-bottom: 1.0rem;
         padding-left: 0.5rem;
         padding-right: 0.5rem;
         max-width: 100%;
     }
-    /* ボタンの高さをぎゅっと詰める */
+    /* ボタンの高さを極限まで詰める */
     div[data-testid="stButton"] button {
-        font-size: 0.70rem;
-        padding: 0.02rem 0.2rem;
-        min-height: 1.25rem;
-        height: 1.25rem;
+        font-size: 0.68rem;
+        padding: 0.0rem 0.15rem;
+        min-height: 1.15rem;
+        height: 1.15rem;
         line-height: 1.0;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    /* ラップ一覧テーブルの行間・要素間ギャップを極限まで詰めて10ラップ同時表示 */
+    /* ラップ一覧テーブルの行間・要素間ギャップを完全にゼロ付近まで圧縮 */
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock"],
-    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"] {
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"],
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="column"] > div {
         gap: 0.0rem !important;
         row-gap: 0.0rem !important;
         margin: 0 !important;
         padding: 0 !important;
     }
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stElementContainer"],
-    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stMarkdownContainer"] {
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stMarkdownContainer"],
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stButton"] {
         margin: 0 !important;
         padding: 0 !important;
+        line-height: 1.0 !important;
     }
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stMarkdownContainer"] p {
         margin: 0 !important;
@@ -60,16 +63,16 @@ st.markdown(
         line-height: 1.0 !important;
     }
     .lap-table-row {
-        font-size: 0.72rem;
-        line-height: 1.15;
-        padding: 1px 0;
+        font-size: 0.68rem;
+        line-height: 1.08;
+        padding: 0;
         margin: 0;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
     .lap-divider {
-        margin: 1px 0 !important;
+        margin: 0 !important;
         padding: 0 !important;
         border: none;
         border-top: 1px solid rgba(255, 255, 255, 0.16);
@@ -530,50 +533,8 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋余白詰め中央配置＆縁石接続済みマップ）
+# 3. グラフ描画コンポーネント（余白詰め中央配置＆縁石接続済みマップ）
 # ==============================================================================
-def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
-    fig = go.Figure()
-    fig.add_trace(go.Scattermap(
-        mode="lines",
-        lon=lon_ref, lat=lat_ref,
-        line=dict(width=2, color="rgba(56, 211, 159, 0.85)"),
-        hoverinfo="skip", showlegend=False,
-    ))
-    fig.add_trace(go.Scattermap(
-        mode="markers",
-        lon=[lon_ref[0]], lat=[lat_ref[0]],
-        marker=dict(size=8, symbol="square", color="#f5c542"),
-        hoverinfo="skip", showlegend=False,
-    ))
-    fig.add_trace(go.Scattermap(
-        mode="markers",
-        lon=[lon_ref[current_idx]], lat=[lat_ref[current_idx]],
-        marker=dict(size=12, color="#ff5c5c"),
-        hoverinfo="skip", showlegend=False,
-    ))
-    fig.update_layout(
-        map=dict(
-            style="white-bg",
-            layers=[
-                {
-                    "below": "traces",
-                    "sourcetype": "raster",
-                    "source": [
-                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-                    ],
-                }
-            ],
-            center=dict(lon=float(np.mean(lon_ref)), lat=float(np.mean(lat_ref))),
-            zoom=13,
-        ),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=0, r=0, t=0, b=0),
-        height=180,
-    )
-    return fig
-
 def _smooth_closed_curve(arr, window=5):
     if window <= 1:
         return arr.copy()
@@ -1516,9 +1477,6 @@ lap_tgt_num = int(tgt_lap_str)
     tgt_dist_offset=tgt_dist_offset,
 )
 
-lon_ref = df_ref["longitude"].values
-lat_ref = df_ref["latitude"].values
-
 active_corners = [
     (name, d_s + corner_offset_m, d_e + corner_offset_m)
     for name, d_s, d_e in track_info["corners"]
@@ -1528,7 +1486,7 @@ active_curbs = [
     for c_name, d_s, d_e, side_str, col1, col2 in track_info.get("curbs", [])
 ]
 
-# --- タイトル & 超コンパクト・行間ぎっしり10ラップ一括表示テーブル ---
+# --- タイトル & 超コンパクト・行間ぎっしり10ラップ以上一括表示テーブル ---
 st.title(f"🏁 {selected_track}")
 st.caption("📋 セッション・ラップ一覧（ボタンで表示・比較・非表示を切替）")
 
@@ -1543,7 +1501,7 @@ st.markdown("<hr class='lap-divider'>", unsafe_allow_html=True)
 
 visible_summary = lap_summary[~lap_summary["lap_id"].isin(st.session_state.hidden_laps)]
 
-with st.container(height=280):
+with st.container(height=260):
     for _, row in visible_summary.iterrows():
         lid = row["lap_id"]
         is_ref = (lid == st.session_state.ref_id)
@@ -1705,12 +1663,6 @@ hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "la
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
-    st.plotly_chart(
-        plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx),
-        use_container_width=True,
-        config={"displayModeBar": False, "staticPlot": True},
-    )
-
     channels_cfg = {
         "speed_kmh": v_ref_arr,
         "speed_kmh_tgt": v_tgt_arr,

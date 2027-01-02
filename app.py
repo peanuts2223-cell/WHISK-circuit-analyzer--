@@ -37,6 +37,7 @@ st.markdown(
 
 # ==============================================================================
 # コースプリセット（公式名称・全長に基づくコーナー＆ストレート区間定義）
+# ※curb_colors / curb_sections は航空写真に合わせて調整しやすい構造にしています
 # ==============================================================================
 TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
@@ -402,7 +403,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋画面幅いっぱい横長擬似サーキット）
+# 3. グラフ描画コンポーネント（ミニマップ＋GPSオートスケール擬似サーキット）
 # ==============================================================================
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
@@ -457,11 +458,12 @@ def _smooth_closed_curve(arr, window=5):
 def plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist,
     current_idx=0, corner_defs=None, show_tgt_line=True, show_curbs=True,
-    track_width=12.0, curv_thresh=0.008, worst_seg=None
+    track_width=12.0, curv_thresh=0.008, worst_seg=None,
+    curb_color_1="#e53935", curb_color_2="#f5f5f5", auto_scale_to_gps=True,
 ):
     fig = go.Figure()
 
-    # 中心線を滑らかにして法線ベクトルと符号付き曲率を算出
+    # 基準ラップのGPS座標を滑らかにし、全長・縮尺が実GPSデータと一致する中心線を構築
     cx = _smooth_closed_curve(x_ref, window=5)
     cy = _smooth_closed_curve(y_ref, window=5)
     dx = np.gradient(cx)
@@ -502,7 +504,7 @@ def plot_pseudo_circuit_map(
         hoverinfo="skip", showlegend=False,
     ))
 
-    # 3) 縁石（曲率が高いコーナー内側を赤白で表示）
+    # 3) 縁石（GPSの曲率＆サイドバーで指定した2色で描画）
     if show_curbs:
         curb_w = max(1.8, track_width * 0.22)
         n = len(cx)
@@ -513,28 +515,28 @@ def plot_pseudo_circuit_map(
             idxs = np.where(mask)[0]
             if len(idxs) == 0:
                 continue
-            red_x, red_y = [], []
-            wht_x, wht_y = [], []
+            c1_x, c1_y = [], []
+            c2_x, c2_y = [], []
             for i in idxs:
                 j = (i + 1) % n
                 seg_x = [bx[i], bx[j], bx[j] + side * nx[j] * curb_w, bx[i] + side * nx[i] * curb_w, None]
                 seg_y = [by[i], by[j], by[j] + side * ny[j] * curb_w, by[i] + side * ny[i] * curb_w, None]
                 if (i // 2) % 2 == 0:
-                    red_x.extend(seg_x)
-                    red_y.extend(seg_y)
+                    c1_x.extend(seg_x)
+                    c1_y.extend(seg_y)
                 else:
-                    wht_x.extend(seg_x)
-                    wht_y.extend(seg_y)
-            if red_x:
+                    c2_x.extend(seg_x)
+                    c2_y.extend(seg_y)
+            if c1_x:
                 fig.add_trace(go.Scatter(
-                    x=red_x, y=red_y, mode="lines",
-                    line=dict(color="#e53935", width=3.5),
+                    x=c1_x, y=c1_y, mode="lines",
+                    line=dict(color=curb_color_1, width=3.5),
                     hoverinfo="skip", showlegend=False,
                 ))
-            if wht_x:
+            if c2_x:
                 fig.add_trace(go.Scatter(
-                    x=wht_x, y=wht_y, mode="lines",
-                    line=dict(color="#f5f5f5", width=3.5),
+                    x=c2_x, y=c2_y, mode="lines",
+                    line=dict(color=curb_color_2, width=3.5),
                     hoverinfo="skip", showlegend=False,
                 ))
 
@@ -646,9 +648,15 @@ def plot_pseudo_circuit_map(
     trans_1x_ms = int(dur_1x_ms * 0.9)
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
-    # コース外周ギリギリまで表示範囲を詰めて画面いっぱいに横長レイアウト
-    x_min, x_max = float(np.nanmin(road_x)), float(np.nanmax(road_x))
-    y_min, y_max = float(np.nanmin(road_y)), float(np.nanmax(road_y))
+    # GPS走行データ＋路面ポリゴンの範囲に自動でフィット（オートスケール）
+    if auto_scale_to_gps:
+        all_x = np.concatenate([x_ref, x_tgt, road_x])
+        all_y = np.concatenate([y_ref, y_tgt, road_y])
+    else:
+        all_x, all_y = road_x, road_y
+
+    x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
+    y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
     x_pad = max((x_max - x_min) * 0.04, 15.0)
     y_pad = max((y_max - y_min) * 0.06, 15.0)
 
@@ -1195,8 +1203,11 @@ tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", 
 
 st.sidebar.header("4. 擬似サーキット設定")
 show_curbs = st.sidebar.checkbox("縁石を表示", value=True)
+auto_scale_to_gps = st.sidebar.checkbox("GPSデータに合わせて縮尺を自動調整", value=True)
 track_width_m = st.sidebar.slider("コース幅 (m)", 6.0, 25.0, 12.0, step=1.0)
 curv_thresh = st.sidebar.slider("縁石の曲率しきい値", 0.002, 0.020, 0.008, step=0.001, format="%.3f")
+curb_color_1 = st.sidebar.color_picker("縁石カラー1", value="#e53935")
+curb_color_2 = st.sidebar.color_picker("縁石カラー2", value="#f5f5f5")
 
 ref_sess, ref_lap_str = ref_id.split(" | Lap ")
 tgt_sess, tgt_lap_str = tgt_id.split(" | Lap ")
@@ -1316,6 +1327,8 @@ fig_map = plot_pseudo_circuit_map(
     show_tgt_line=True, show_curbs=show_curbs,
     track_width=track_width_m, curv_thresh=curv_thresh,
     worst_seg=worst_seg,
+    curb_color_1=curb_color_1, curb_color_2=curb_color_2,
+    auto_scale_to_gps=auto_scale_to_gps,
 )
 st.plotly_chart(fig_map, use_container_width=True)
 

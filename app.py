@@ -20,7 +20,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化＋固定ヘッダー
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化＋固定ヘッダー＋モバイル最適化
 st.markdown(
     """
     <style>
@@ -105,23 +105,27 @@ st.markdown(
         border: none;
         border-top: 1px solid rgba(255, 255, 255, 0.16);
     }
-    /* コースマップの上下余白を詰めて中央配置にする */
+    /* コースマップ・グラフの上下余白を詰めて中央配置にする */
     div[data-testid="stPlotlyChart"] {
         display: flex;
         justify-content: center;
         align-items: center;
         margin-top: -0.4rem;
         margin-bottom: -0.4rem;
+        width: 100%;
+    }
+    div[data-testid="stPlotlyChart"] > div {
+        width: 100% !important;
     }
     /* st.metric の文字が見切れないようにフォントサイズを適正化 */
     div[data-testid="stMetricValue"] {
-        font-size: 1.30rem;
+        font-size: clamp(0.95rem, 2.2vw, 1.30rem);
     }
     div[data-testid="stMetricLabel"] {
-        font-size: 0.76rem;
+        font-size: clamp(0.66rem, 1.4vw, 0.76rem);
     }
     div[data-testid="stMetricDelta"] {
-        font-size: 0.76rem;
+        font-size: clamp(0.66rem, 1.4vw, 0.76rem);
     }
     /* 常時表示される固定ブランド＆サーキット名ヘッダー */
     .whisk-sticky-header {
@@ -145,7 +149,7 @@ st.markdown(
         min-width: 0;
     }
     .whisk-header-logo-img {
-        height: 40px;
+        height: clamp(28px, 5vw, 40px);
         width: auto;
         object-fit: contain;
         border-radius: 4px;
@@ -159,7 +163,7 @@ st.markdown(
         border-right: 1px solid #30363d;
     }
     .whisk-header-logo-main {
-        font-size: 1.15rem;
+        font-size: clamp(0.95rem, 2.4vw, 1.15rem);
         font-weight: 900;
         font-style: italic;
         letter-spacing: 1.5px;
@@ -172,7 +176,7 @@ st.markdown(
         color: #d0d7de;
     }
     .whisk-track-name {
-        font-size: 1.05rem;
+        font-size: clamp(0.82rem, 2.1vw, 1.05rem);
         font-weight: 700;
         color: #e6edf3;
         white-space: nowrap;
@@ -183,6 +187,66 @@ st.markdown(
         font-size: 0.68rem;
         color: #8b949e;
         white-space: nowrap;
+    }
+    /* グラフ凡例バー（実線＝リファレンス / 点線＝ターゲット） */
+    .telemetry-line-legend {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px;
+        background-color: #161920;
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 6px 12px;
+        margin-bottom: 8px;
+        font-size: clamp(0.70rem, 1.8vw, 0.80rem);
+        color: #e6edf3;
+    }
+    .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+    }
+    .legend-solid {
+        display: inline-block;
+        width: 22px;
+        height: 0;
+        border-top: 2.5px solid #4fc3f7;
+    }
+    .legend-dotted {
+        display: inline-block;
+        width: 22px;
+        height: 0;
+        border-top: 2.5px dotted #ff5c5c;
+    }
+    /* iPhoneなどのモバイル画面向け自動サイズ調整 */
+    @media (max-width: 768px) {
+        .block-container {
+            padding-left: 0.35rem;
+            padding-right: 0.35rem;
+        }
+        .whisk-sticky-header {
+            padding: 6px 10px;
+            gap: 8px;
+        }
+        .whisk-header-left {
+            gap: 8px;
+        }
+        .whisk-copyright {
+            display: none;
+        }
+        .lap-table-row {
+            font-size: 0.58rem;
+        }
+        .corner-jump-wrap div[data-testid="stButton"] button {
+            font-size: 0.66rem !important;
+            min-height: 2.5rem !important;
+            padding: 0.35rem 0.2rem !important;
+        }
+        .corner-jump-title {
+            font-size: 0.70rem;
+        }
     }
     </style>
     """,
@@ -373,9 +437,9 @@ def render_speed_hud_card(title: str, value_str: str, dv: float | None = None, s
     sub_html = f' <span style="font-size:10px; color:#9aa4b2;">{sub_label}</span>' if sub_label else ""
     st.markdown(
         f"""
-        <div style="background-color:#1a1d24; border:1px solid #30363d; border-radius:8px; padding:8px 12px;">
-          <div style="font-size:11px; color:#aaaaaa; margin-bottom:2px;">{title}{sub_html}</div>
-          <div style="font-size:18px; font-weight:bold; color:{color}; line-height:1.2; white-space:nowrap;">{value_str}</div>
+        <div style="background-color:#1a1d24; border:1px solid #30363d; border-radius:8px; padding:8px 10px;">
+          <div style="font-size:11px; color:#aaaaaa; margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{title}{sub_html}</div>
+          <div style="font-size:clamp(14px, 2.4vw, 18px); font-weight:bold; color:{color}; line-height:1.2; white-space:nowrap;">{value_str}</div>
           <div style="margin-top:2px;">{delta_html}</div>
         </div>
         """,
@@ -1046,7 +1110,7 @@ def plot_pseudo_circuit_map(
 
     if focus_range is not None:
         x_range, y_range = focus_range
-        fig_height = 560
+        fig_height = 520
     else:
         extra_x = np.array(callout_xs) if callout_xs else np.array([])
         extra_y = np.array(callout_ys) if callout_ys else np.array([])
@@ -1065,7 +1129,7 @@ def plot_pseudo_circuit_map(
         span_x = max(x_range[1] - x_range[0], 1.0)
         span_y = max(y_range[1] - y_range[0], 1.0)
         aspect = (span_y / span_x) * max(0.5, float(y_scale_ratio))
-        fig_height = int(np.clip(aspect * 1200, 480, 680))
+        fig_height = int(np.clip(aspect * 1150, 440, 660))
 
     # 10) リファレンス・ターゲットの識別ラベルを左下（再生ボタン直上）に配置し、拡大時の重なりを回避
     if ref_label or tgt_label:
@@ -1101,7 +1165,7 @@ def plot_pseudo_circuit_map(
             constrain="domain",
             domain=[0.06, 1.0],
         ),
-        margin=dict(l=10, r=10, t=5, b=36),
+        margin=dict(l=8, r=8, t=5, b=36),
         height=fig_height,
         autosize=True,
         updatemenus=[dict(
@@ -1157,29 +1221,29 @@ def plot_pseudo_circuit_map(
     )
     return fig
 
-def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None):
+def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None, compact_layout=False):
     channels = [
-        {"name": "速度 (実線:リファレンス / 赤点線:ターゲット)", "data": channels_cfg.get("speed_kmh"), "data2": channels_cfg.get("speed_kmh_tgt"), "color": "#4fc3f7", "unit": "km/h", "is_speed": True},
+        {"name": "速度 (— 実線:リファレンス / ┄ 点線:ターゲット)", "data": channels_cfg.get("speed_kmh"), "data2": channels_cfg.get("speed_kmh_tgt"), "color": "#4fc3f7", "unit": "km/h", "is_speed": True},
     ]
     if delta_t is not None:
-        channels.append({"name": "Delta-T (ターゲット - リファレンス)", "data": delta_t, "data2": None, "color": "#ffd54f", "unit": "s"})
+        channels.append({"name": "Delta-T (— 実線:ターゲット - リファレンス)", "data": delta_t, "data2": None, "color": "#ffd54f", "unit": "s"})
     if channels_cfg.get("rpm") is not None:
-        channels.append({"name": "エンジン回転数", "data": channels_cfg["rpm"], "data2": channels_cfg.get("rpm_tgt"), "color": "#ffb74d", "unit": "rpm"})
+        channels.append({"name": "エンジン回転数 (— Ref / ┄ Tgt)", "data": channels_cfg["rpm"], "data2": channels_cfg.get("rpm_tgt"), "color": "#ffb74d", "unit": "rpm"})
     if channels_cfg.get("throttle") is not None:
-        channels.append({"name": "スロットル開度", "data": channels_cfg["throttle"], "data2": channels_cfg.get("throttle_tgt"), "color": "#aed581", "unit": "%"})
+        channels.append({"name": "スロットル開度 (— Ref / ┄ Tgt)", "data": channels_cfg["throttle"], "data2": channels_cfg.get("throttle_tgt"), "color": "#aed581", "unit": "%"})
     if channels_cfg.get("longitudinal_acc") is not None:
-        channels.append({"name": "前後G", "data": channels_cfg["longitudinal_acc"], "data2": channels_cfg.get("longitudinal_acc_tgt"), "color": "#e0e0e0", "unit": "G", "type": "filled_g"})
+        channels.append({"name": "前後G (— Ref / ┄ Tgt)", "data": channels_cfg["longitudinal_acc"], "data2": channels_cfg.get("longitudinal_acc_tgt"), "color": "#e0e0e0", "unit": "G", "type": "filled_g"})
     if channels_cfg.get("lateral_acc") is not None:
-        channels.append({"name": "横G", "data": channels_cfg["lateral_acc"], "data2": channels_cfg.get("lateral_acc_tgt"), "color": "#80cbc4", "unit": "G"})
+        channels.append({"name": "横G (— Ref / ┄ Tgt)", "data": channels_cfg["lateral_acc"], "data2": channels_cfg.get("lateral_acc_tgt"), "color": "#80cbc4", "unit": "G"})
     if channels_cfg.get("afr") is not None:
-        channels.append({"name": "空燃比", "data": channels_cfg["afr"], "data2": channels_cfg.get("afr_tgt"), "color": "#f06292", "unit": "AFR"})
+        channels.append({"name": "空燃比 (— Ref / ┄ Tgt)", "data": channels_cfg["afr"], "data2": channels_cfg.get("afr_tgt"), "color": "#f06292", "unit": "AFR"})
     if channels_cfg.get("coolant_temp") is not None:
-        channels.append({"name": "水温", "data": channels_cfg["coolant_temp"], "data2": channels_cfg.get("coolant_temp_tgt"), "color": "#ef5350", "unit": "°C"})
+        channels.append({"name": "水温 (— Ref / ┄ Tgt)", "data": channels_cfg["coolant_temp"], "data2": channels_cfg.get("coolant_temp_tgt"), "color": "#ef5350", "unit": "°C"})
 
     fig = make_subplots(
         rows=len(channels), cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.03,
+        vertical_spacing=0.035 if compact_layout else 0.03,
         subplot_titles=[ch["name"] for ch in channels],
     )
 
@@ -1201,13 +1265,13 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
             customdata = np.stack([y_data2, dv_arr, status_arr], axis=-1)
             fig.add_trace(go.Scattergl(
                 x=dist, y=y_data, mode="lines",
-                line=dict(color=color, width=1.8),
-                name="リファレンス",
+                line=dict(color=color, width=1.8, dash="solid"),
+                name="リファレンス(実線)",
                 customdata=customdata,
                 hovertemplate=(
                     "距離: %{x:.0f} m<br>"
-                    "リファレンス: %{y:.1f} km/h<br>"
-                    "ターゲット: %{customdata[0]:.1f} km/h<br>"
+                    "リファレンス(実線): %{y:.1f} km/h<br>"
+                    "ターゲット(点線): %{customdata[0]:.1f} km/h<br>"
                     "速度差: %{customdata[1]:+.1f} km/h (%{customdata[2]})"
                     "<extra></extra>"
                 ),
@@ -1216,16 +1280,16 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
             fig.add_trace(go.Scattergl(
                 x=dist, y=y_data2, mode="lines",
                 line=dict(color="#ff5c5c", width=1.4, dash="dot"),
-                name="ターゲット",
+                name="ターゲット(点線)",
                 hoverinfo="skip",
                 showlegend=False,
             ), row=idx, col=1)
         else:
             fig.add_trace(go.Scattergl(
                 x=dist, y=y_data, mode="lines",
-                line=dict(color=color, width=1.8),
-                name="リファレンス",
-                hovertemplate=f"リファレンス: %{{y:.2f}} {ch['unit']}<extra></extra>",
+                line=dict(color=color, width=1.8, dash="solid"),
+                name="リファレンス(実線)",
+                hovertemplate=f"リファレンス(実線): %{{y:.2f}} {ch['unit']}<extra></extra>",
                 showlegend=False,
             ), row=idx, col=1)
 
@@ -1234,8 +1298,8 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
                 fig.add_trace(go.Scattergl(
                     x=dist, y=y_data2, mode="lines",
                     line=dict(color="#ff5c5c", width=1.4, dash="dot"),
-                    name="ターゲット",
-                    hovertemplate=f"ターゲット: %{{y:.2f}} {ch['unit']}<extra></extra>",
+                    name="ターゲット(点線)",
+                    hovertemplate=f"ターゲット(点線): %{{y:.2f}} {ch['unit']}<extra></extra>",
                     showlegend=False,
                 ), row=idx, col=1)
 
@@ -1247,7 +1311,7 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
 
     max_d = float(dist[-1]) if len(dist) > 0 else 1000.0
-    view_span = min(1200.0, max_d)
+    view_span = min(750.0 if compact_layout else 1200.0, max_d)
     x_start = max(0.0, float(curr_d) - view_span * 0.5)
     x_end = min(max_d, x_start + view_span)
     if x_end - x_start < view_span:
@@ -1276,23 +1340,26 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         spikethickness=1.5,
     )
 
+    row_h = 122 if compact_layout else 135
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#111318",
         plot_bgcolor="#111318",
-        height=135 * len(channels) + 120,
-        margin=dict(l=45, r=15, t=25, b=95),
+        height=row_h * len(channels) + 120,
+        margin=dict(l=40 if compact_layout else 45, r=12 if compact_layout else 15, t=28, b=95),
+        autosize=True,
         hovermode="x",
         hoverlabel=dict(
             bgcolor="rgba(17, 19, 24, 0.95)",
             bordercolor="#444b5a",
-            font=dict(size=11, color="#e6edf3"),
+            font=dict(size=10 if compact_layout else 11, color="#e6edf3"),
             align="left",
         ),
         spikedistance=-1,
         hoverdistance=-1,
         dragmode="pan",
     )
+    fig.update_annotations(font=dict(size=10 if compact_layout else 11, color="#d0d7de"))
     return fig
 
 def find_nearest_corner_name(start_m, end_m, corner_defs):
@@ -1642,6 +1709,7 @@ selected_track = st.sidebar.selectbox("走行コース", list(TRACK_PRESETS.keys
 track_info = TRACK_PRESETS[selected_track]
 car_info = st.sidebar.text_input("車両情報", value=track_info["default_car"])
 use_demo = st.sidebar.checkbox("デモデータで動かす", value=True)
+view_profile = st.sidebar.selectbox("表示サイズ調整", ["自動（推奨）", "iPhone/スマホ最適化", "タブレット/PC標準"])
 
 # --- メイン画面最上部にロゴ＋サーキット名＋著作権表記を常時固定表示 ---
 st.markdown(
@@ -1795,6 +1863,8 @@ active_curbs = [
     for c_name, d_s, d_e, side_str, col1, col2 in track_info.get("curbs", [])
 ]
 
+is_compact = (view_profile == "iPhone/スマホ最適化")
+
 st.caption("📋 セッション・ラップ一覧（ボタンでリファレンス・ターゲット・非表示を切替）")
 
 # 操作列を広げて「リファレンス」「ターゲット」の文字が完全に見えるように配置
@@ -1930,7 +2000,7 @@ fig_map = plot_pseudo_circuit_map(
 st.plotly_chart(
     fig_map,
     use_container_width=True,
-    config={"displayModeBar": False, "scrollZoom": False},
+    config={"displayModeBar": False, "scrollZoom": False, "responsive": True},
 )
 
 # --- マップ直下のコーナーへワンタップ移動＆拡大ボタン（2行見出し＋縦長ボタン） ---
@@ -1946,7 +2016,8 @@ if active_corners:
             st.session_state.zoom_corner_idx = None
             st.rerun()
 
-    c_cols = st.columns(min(5, len(active_corners)))
+    cols_per_row = 3 if is_compact else 5
+    c_cols = st.columns(cols_per_row)
     for i, (c_label, d_s, d_e) in enumerate(active_corners):
         mask = (grid_dist >= d_s) & (grid_dist <= d_e)
         if not np.any(mask):
@@ -1955,7 +2026,7 @@ if active_corners:
         min_idx = idxs[int(np.argmin(v_ref_arr[idxs]))]
         jump_d = int(grid_dist[min_idx])
         is_zoomed = (zoom_idx == i)
-        if c_cols[i % len(c_cols)].button(
+        if c_cols[i % cols_per_row].button(
             c_label,
             key=f"jump_{i}",
             type="primary" if is_zoomed else "secondary",
@@ -1979,9 +2050,9 @@ hud_c1, hud_c2, hud_c3, hud_c4, hud_c5 = st.columns([1.8, 1.3, 1.3, 0.8, 0.8])
 with hud_c1:
     st.markdown(
         f"""
-        <div style="background-color:#1a1d24; border:1px solid #30363d; border-radius:8px; padding:8px 12px;">
+        <div style="background-color:#1a1d24; border:1px solid #30363d; border-radius:8px; padding:8px 10px;">
           <div style="font-size:11px; color:#aaaaaa; margin-bottom:2px;">現在の区間</div>
-          <div style="font-size:17px; font-weight:bold; color:#ffffff; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{c_name}</div>
+          <div style="font-size:clamp(14px, 2.2vw, 17px); font-weight:bold; color:#ffffff; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{c_name}</div>
           <div style="font-size:12px; color:#38d39f; margin-top:2px;">{curr_d:.0f} m</div>
         </div>
         """,
@@ -1997,6 +2068,15 @@ hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "la
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
 with tab1:
+    st.markdown(
+        f"""
+        <div class="telemetry-line-legend">
+          <span class="legend-item"><span class="legend-solid"></span><b>実線</b>：リファレンス（{ref_sess} Lap {lap_ref_num}）</span>
+          <span class="legend-item"><span class="legend-dotted"></span><b>点線</b>：ターゲット（{tgt_sess} Lap {lap_tgt_num}）</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     channels_cfg = {
         "speed_kmh": v_ref_arr,
         "speed_kmh_tgt": v_tgt_arr,
@@ -2013,8 +2093,14 @@ with tab1:
         "coolant_temp": df_ref["coolant_temp"].values if "coolant_temp" in df_ref.columns else None,
         "coolant_temp_tgt": df_tgt["coolant_temp"].values if "coolant_temp" in df_tgt.columns else None,
     }
-    fig_full = plot_multichannel_telemetry(grid_dist, channels_cfg, current_idx, delta_t=dt_arr)
-    st.plotly_chart(fig_full, use_container_width=True)
+    fig_full = plot_multichannel_telemetry(
+        grid_dist, channels_cfg, current_idx, delta_t=dt_arr, compact_layout=is_compact
+    )
+    st.plotly_chart(
+        fig_full,
+        use_container_width=True,
+        config={"displayModeBar": False, "responsive": True},
+    )
 
 with tab2:
     straight_defs = track_info.get("straights", [])
@@ -2027,7 +2113,7 @@ with tab2:
         st.session_state.ai_target_mode = "全体・ロス上位3"
 
     st.caption("アドバイス対象をボタンで切り替え")
-    n_cols = 5
+    n_cols = 3 if is_compact else 5
     for row_start in range(0, len(mode_options), n_cols):
         row_items = mode_options[row_start:row_start + n_cols]
         cols = st.columns(n_cols)

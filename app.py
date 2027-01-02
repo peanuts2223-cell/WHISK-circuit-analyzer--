@@ -353,7 +353,6 @@ LOSS_RANK_STYLES = {
     3: ("rgba(79, 195, 247, 0.72)",  "#4fc3f7", "#e1f5fe", "rgba(15, 36, 48, 0.92)"),
 }
 
-# 速度差カラー判定ヘルパー（速い: 緑 / 遅い: 赤 / 同じ: グレー）
 def speed_diff_color(dv: float, thresh: float = 0.2) -> str:
     if pd.isna(dv):
         return "#aaaaaa"
@@ -363,17 +362,15 @@ def speed_diff_color(dv: float, thresh: float = 0.2) -> str:
         return "#ff5c5c"
     return "#d0d7de"
 
-# コーナーボトム比較用カラー（加速=緑・減速=赤マーカーと混同しない専用パレット）
 def corner_bottom_diff_color(dv: float, thresh: float = 0.2) -> str:
     if pd.isna(dv):
         return "#cbd5e1"
     if dv > thresh:
-        return "#38bdf8"   # ターゲットが速い（+）
+        return "#38bdf8"
     if dv < -thresh:
-        return "#fb923c"   # ターゲットが遅い（-）
-    return "#c4b5fd"       # 同等
+        return "#fb923c"
+    return "#c4b5fd"
 
-# 速度差の状態テキスト判定ヘルパー
 def speed_diff_status(dv: float, thresh: float = 0.2) -> str:
     if pd.isna(dv):
         return "-"
@@ -449,6 +446,47 @@ def format_lap_time(sec: float) -> str:
     m = int(sec // 60)
     s = sec - m * 60
     return f"{m}:{s:06.3f}"
+
+def _compute_longitudinal_g_from_speed(speed_kmh: np.ndarray, elapsed_sec: np.ndarray) -> np.ndarray:
+    spd = np.asarray(speed_kmh, dtype=float)
+    t = np.asarray(elapsed_sec, dtype=float)
+    if len(spd) < 3 or len(t) != len(spd):
+        return np.zeros_like(spd, dtype=float)
+    # 平滑化してから微分し、GPS速度ノイズによる赤/緑のチラつきを抑える
+    kernel = np.ones(5, dtype=float) / 5.0
+    spd_smooth = np.convolve(np.pad(spd, 2, mode="edge"), kernel, mode="valid")
+    dt = np.gradient(t)
+    valid_dt = np.where(np.isfinite(dt) & (np.abs(dt) > 1e-3), dt, np.nan)
+    dv_ms = np.gradient(spd_smooth / 3.6)
+    g_calc = dv_ms / valid_dt / 9.80665
+    g_calc = np.where(np.isfinite(g_calc), np.clip(g_calc, -2.5, 2.5), 0.0)
+    return g_calc
+
+def _resolve_longitudinal_g(df_lap: pd.DataFrame) -> np.ndarray:
+    speed_kmh = df_lap["speed_kmh"].values if "speed_kmh" in df_lap.columns else np.zeros(len(df_lap))
+    elapsed_sec = df_lap["elapsed_time"].values if "elapsed_time" in df_lap.columns else np.arange(len(df_lap)) * 0.1
+    g_calc = _compute_longitudinal_g_from_speed(speed_kmh, elapsed_sec)
+
+    if "longitudinal_acc" not in df_lap.columns:
+        return g_calc.astype("float32")
+
+    g_raw = pd.to_numeric(df_lap["longitudinal_acc"], errors="coerce").values.astype(float)
+    valid = np.isfinite(g_raw) & np.isfinite(g_calc)
+    if np.sum(valid) < 10:
+        return g_calc.astype("float32")
+
+    # 符号反転ログ検出（生Gと速度微分Gの相関が負の場合に反転補正）
+    r_raw = g_raw[valid]
+    r_calc = g_calc[valid]
+    if np.std(r_raw) > 1e-4 and np.std(r_calc) > 1e-4:
+        corr = float(np.corrcoef(r_raw, r_calc)[0, 1])
+        if corr < -0.25:
+            g_raw = -g_raw
+
+    # 欠損・極端な外れ値は速度微分Gで補完
+    outlier = (~np.isfinite(g_raw)) | (np.abs(g_raw) > 3.0)
+    g_fixed = np.where(outlier, g_calc, g_raw)
+    return g_fixed.astype("float32")
 
 @st.cache_data(show_spinner="CSVを読み込んでいます...")
 def load_racechrono_v3_csv(file_bytes: bytes) -> pd.DataFrame:
@@ -689,6 +727,12 @@ def prepare_comparison_data(
     df_ref = df_ref.drop_duplicates(subset=["d_norm"]).sort_values("d_norm")
     df_tgt = df_tgt.drop_duplicates(subset=["d_norm"]).sort_values("d_norm")
 
+    # 前後Gの欠損・符号反転をラップ単位で補正
+    df_ref = df_ref.copy()
+    df_tgt = df_tgt.copy()
+    df_ref["longitudinal_acc"] = _resolve_longitudinal_g(df_ref)
+    df_tgt["longitudinal_acc"] = _resolve_longitudinal_g(df_tgt)
+
     max_dist = float(min(df_ref["d_norm"].max(), df_tgt["d_norm"].max()))
     grid_dist = np.linspace(0.0, max_dist, max_pts)
 
@@ -748,7 +792,7 @@ def get_current_corner_info(
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan, max_lon_ref, max_lat_ref, d_lon_g, d_lat_g
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ＋コース幅表示）
+# 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ＋個別再生対応）
 # ==============================================================================
 def _smooth_closed_curve(arr, window=5):
     if window <= 1:
@@ -764,7 +808,8 @@ def render_canvas_circuit_map(
     track_width=12.0, curv_thresh=0.008, worst_segs=None,
     curb_color_1="#e53935", curb_color_2="#f5f5f5",
     auto_scale_to_gps=True, y_scale_ratio=1.0, focus_range=None,
-    focus_dist_range=None, compact_layout=False, lon_g_ref=None,
+    focus_dist_range=None, compact_layout=False,
+    lon_g_ref=None, lon_g_tgt=None, elapsed_time_tgt=None,
 ):
     n = len(x_ref)
     if focus_dist_range is not None:
@@ -884,12 +929,18 @@ def render_canvas_circuit_map(
                     "pts": [[round(float(x_ref[i]), 1), round(float(y_ref[i]), 1)] for i in w_idxs],
                 })
 
-    t_arr = elapsed_time_ref if elapsed_time_ref is not None else np.linspace(0, 120, n)
+    t_ref_arr = elapsed_time_ref if elapsed_time_ref is not None else np.linspace(0, 120, n)
+    t_tgt_arr = elapsed_time_tgt if elapsed_time_tgt is not None else t_ref_arr
+
     if lon_g_ref is not None and len(lon_g_ref) == n:
-        g_arr = [round(float(v), 3) if np.isfinite(v) else 0.0 for v in lon_g_ref]
+        g_ref_arr = [round(float(v), 3) if np.isfinite(v) else 0.0 for v in lon_g_ref]
     else:
-        dt_safe = np.maximum(np.gradient(t_arr), 1e-3)
-        g_arr = [round(float(v), 3) for v in (np.gradient(np.asarray(speed_ref, dtype=float) / 3.6) / dt_safe / 9.80665)]
+        g_ref_arr = [round(float(v), 3) for v in _compute_longitudinal_g_from_speed(speed_ref, t_ref_arr)]
+
+    if lon_g_tgt is not None and len(lon_g_tgt) == n:
+        g_tgt_arr = [round(float(v), 3) if np.isfinite(v) else 0.0 for v in lon_g_tgt]
+    else:
+        g_tgt_arr = [round(float(v), 3) for v in _compute_longitudinal_g_from_speed(speed_tgt, t_tgt_arr)]
 
     payload = {
         "xr": [round(float(v), 1) for v in x_ref],
@@ -902,8 +953,10 @@ def render_canvas_circuit_map(
         "yt": [round(float(v), 1) for v in y_tgt],
         "vr": [round(float(v), 1) for v in speed_ref],
         "vt": [round(float(v), 1) for v in speed_tgt],
-        "g": g_arr,
-        "t": [round(float(v), 3) for v in t_arr],
+        "gr": g_ref_arr,
+        "gt": g_tgt_arr,
+        "tr": [round(float(v), 3) for v in t_ref_arr],
+        "tt": [round(float(v), 3) for v in t_tgt_arr],
         "sf": [[round(float(lx[0]), 1), round(float(ly[0]), 1)], [round(float(rx[0]), 1), round(float(ry[0]), 1)]],
         "bounds": bounds,
         "yScale": float(y_scale_ratio),
@@ -926,17 +979,26 @@ def render_canvas_circuit_map(
         .wrap {{ display: flex; flex-direction: column; width: 100%; background: #111318; border-radius: 8px; }}
         canvas {{ width: 100%; height: {canvas_h}px; display: block; background: #1d2b1d; border-radius: 8px 8px 0 0; }}
         .ctrl {{
-          display: flex; align-items: center; gap: 6px; padding: 8px 8px;
+          display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px;
           background: #111318; border-top: 1px solid #30363d;
         }}
         button {{
           background: #1f3b4d; color: #fff; border: 1px solid #38d39f; border-radius: 6px;
-          padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+          padding: 5px 8px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
+        }}
+        button.tgt-btn {{
+          background: #3d3316; border-color: #ffd54f; color: #fff3c4;
+        }}
+        button.both-btn {{
+          background: #1d2d44; border-color: #7dd3fc; color: #e0f2fe;
+        }}
+        button.active {{
+          box-shadow: 0 0 0 2px rgba(255,255,255,0.45);
         }}
         button:active {{ opacity: 0.8; }}
-        input[type=range] {{ flex: 1; accent-color: #38d39f; }}
+        input[type=range] {{ flex: 1; min-width: 90px; accent-color: #38d39f; }}
         .spd-badge {{
-          min-width: 72px; text-align: right; font-size: 12px; font-weight: 700; color: #38d39f;
+          min-width: 112px; text-align: right; font-size: 11px; font-weight: 700; color: #38d39f;
           font-variant-numeric: tabular-nums;
         }}
       </style>
@@ -945,11 +1007,12 @@ def render_canvas_circuit_map(
       <div class="wrap">
         <canvas id="cv"></canvas>
         <div class="ctrl">
-          <button id="play1x">▶ 1x</button>
-          <button id="play2x">▶ 2x</button>
+          <button id="playRef" class="active">▶ Ref</button>
+          <button id="playTgt" class="tgt-btn">▶ Tgt</button>
+          <button id="playBoth" class="both-btn">▶ 両方</button>
           <button id="pauseBtn">⏸ 停止</button>
           <input id="slider" type="range" min="{start_i}" max="{end_i}" value="{int(np.clip(current_idx, start_i, end_i))}">
-          <div class="spd-badge" id="spdBadge">-- km/h</div>
+          <div class="spd-badge" id="spdBadge">R:-- / T:--</div>
         </div>
       </div>
       <script>
@@ -1090,98 +1153,135 @@ def render_canvas_circuit_map(
           }}
         }}
 
-        let curTime = D.t[D.initIdx];
-        let playing = false;
-        let speedMul = 1.0;
+        let curTimeRef = D.tr[D.initIdx];
+        let curTimeTgt = D.tt[D.initIdx];
+        let playRef = false;
+        let playTgt = false;
         let lastTs = null;
 
-        function accelMarkerStyle(gVal) {{
+        function accelMarkerStyle(gVal, vDelta) {{
+          if (Math.abs(gVal) < 0.04 && Math.abs(vDelta) > 0.25) {{
+            return vDelta >= 0
+              ? {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}
+              : {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }};
+          }}
           if (gVal >= 0) {{
             return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}; // 加速: 緑
           }}
           return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
         }}
 
-        function drawFrame(tVal) {{
+        function interpAtTime(tArr, xArr, yArr, vArr, gArr, tVal) {{
           let i = D.startIdx;
-          while (i < D.endIdx && D.t[i + 1] < tVal) i++;
+          while (i < D.endIdx && tArr[i + 1] < tVal) i++;
           const i2 = Math.min(i + 1, D.endIdx);
-          const dt = Math.max(0.0001, D.t[i2] - D.t[i]);
-          const f = Math.max(0, Math.min(1, (tVal - D.t[i]) / dt));
+          const dt = Math.max(0.0001, tArr[i2] - tArr[i]);
+          const f = Math.max(0, Math.min(1, (tVal - tArr[i]) / dt));
+          const x = xArr[i] + (xArr[i2] - xArr[i]) * f;
+          const y = yArr[i] + (yArr[i2] - yArr[i]) * f;
+          const v = vArr[i] + (vArr[i2] - vArr[i]) * f;
+          const g = gArr[i] + (gArr[i2] - gArr[i]) * f;
+          const dv = vArr[i2] - vArr[i];
+          return {{ i, x, y, v, g, dv }};
+        }}
 
-          const x = D.xr[i] + (D.xr[i2] - D.xr[i]) * f;
-          const y = D.yr[i] + (D.yr[i2] - D.yr[i]) * f;
-          const vr = D.vr[i] + (D.vr[i2] - D.vr[i]) * f;
-          const gVal = D.g[i] + (D.g[i2] - D.g[i]) * f;
-          const mStyle = accelMarkerStyle(gVal);
-
-          ctx.clearRect(0, 0, W, H);
-          ctx.drawImage(off, 0, 0, W, H);
-
-          const [sx, sy] = toScreen(x, y);
+        function drawMarker(pt, tag, ringColor) {{
+          const mStyle = accelMarkerStyle(pt.g, pt.dv);
+          const [sx, sy] = toScreen(pt.x, pt.y);
           ctx.beginPath();
           ctx.arc(sx, sy, 7.5, 0, Math.PI * 2);
           ctx.fillStyle = mStyle.fill;
           ctx.fill();
-          ctx.lineWidth = 2.2;
-          ctx.strokeStyle = mStyle.stroke;
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = ringColor;
           ctx.stroke();
 
-          const label = Math.round(vr) + ' km/h';
-          ctx.font = 'bold 12px sans-serif';
+          const label = tag + ' ' + Math.round(pt.v) + ' km/h';
+          ctx.font = 'bold 11px sans-serif';
           const lw = ctx.measureText(label).width + 10;
+          const ly = tag === 'R' ? sy - 28 : sy + 18;
           ctx.fillStyle = 'rgba(17,19,24,0.92)';
-          ctx.fillRect(sx - lw / 2, sy - 28, lw, 18);
-          ctx.strokeStyle = mStyle.text;
+          ctx.fillRect(sx - lw / 2, ly - 9, lw, 18);
+          ctx.strokeStyle = ringColor;
           ctx.lineWidth = 1.2;
-          ctx.strokeRect(sx - lw / 2, sy - 28, lw, 18);
+          ctx.strokeRect(sx - lw / 2, ly - 9, lw, 18);
           ctx.fillStyle = mStyle.text;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(label, sx, sy - 19);
+          ctx.fillText(label, sx, ly);
+        }}
 
-          slider.value = i;
-          spdBadge.textContent = Math.round(vr) + ' km/h';
-          spdBadge.style.color = mStyle.text;
+        function drawFrames() {{
+          const ptR = interpAtTime(D.tr, D.xr, D.yr, D.vr, D.gr, curTimeRef);
+          const ptT = interpAtTime(D.tt, D.xt, D.yt, D.vt, D.gt, curTimeTgt);
+
+          ctx.clearRect(0, 0, W, H);
+          ctx.drawImage(off, 0, 0, W, H);
+
+          if (D.showTgt) {{
+            drawMarker(ptT, 'T', '#ffd54f');
+          }}
+          drawMarker(ptR, 'R', '#ffffff');
+
+          slider.value = ptR.i;
+          spdBadge.textContent = 'R:' + Math.round(ptR.v) + ' / T:' + Math.round(ptT.v);
+        }}
+
+        function setActiveBtn(mode) {{
+          document.getElementById('playRef').classList.toggle('active', mode === 'ref');
+          document.getElementById('playTgt').classList.toggle('active', mode === 'tgt');
+          document.getElementById('playBoth').classList.toggle('active', mode === 'both');
         }}
 
         function tick(ts) {{
-          if (!playing) {{ lastTs = null; return; }}
+          if (!playRef && !playTgt) {{ lastTs = null; return; }}
           if (lastTs !== null) {{
             const elapsedSec = (ts - lastTs) / 1000;
-            curTime += elapsedSec * speedMul;
-            if (curTime >= D.t[D.endIdx]) {{
-              curTime = D.t[D.startIdx];
+            if (playRef) {{
+              curTimeRef += elapsedSec;
+              if (curTimeRef >= D.tr[D.endIdx]) curTimeRef = D.tr[D.startIdx];
+            }}
+            if (playTgt) {{
+              curTimeTgt += elapsedSec;
+              if (curTimeTgt >= D.tt[D.endIdx]) curTimeTgt = D.tt[D.startIdx];
             }}
           }}
           lastTs = ts;
-          drawFrame(curTime);
+          drawFrames();
           requestAnimationFrame(tick);
         }}
 
-        document.getElementById('play1x').onclick = () => {{
-          speedMul = 1.0; playing = true; lastTs = null; requestAnimationFrame(tick);
+        document.getElementById('playRef').onclick = () => {{
+          playRef = true; playTgt = false; setActiveBtn('ref');
+          lastTs = null; requestAnimationFrame(tick);
         }};
-        document.getElementById('play2x').onclick = () => {{
-          speedMul = 2.0; playing = true; lastTs = null; requestAnimationFrame(tick);
+        document.getElementById('playTgt').onclick = () => {{
+          playRef = false; playTgt = true; setActiveBtn('tgt');
+          lastTs = null; requestAnimationFrame(tick);
+        }};
+        document.getElementById('playBoth').onclick = () => {{
+          playRef = true; playTgt = true; setActiveBtn('both');
+          lastTs = null; requestAnimationFrame(tick);
         }};
         document.getElementById('pauseBtn').onclick = () => {{
-          playing = false; lastTs = null;
+          playRef = false; playTgt = false; setActiveBtn('none'); lastTs = null;
         }};
         slider.oninput = () => {{
-          playing = false; lastTs = null;
-          curTime = D.t[parseInt(slider.value)];
-          drawFrame(curTime);
+          playRef = false; playTgt = false; setActiveBtn('none'); lastTs = null;
+          const idx = parseInt(slider.value);
+          curTimeRef = D.tr[idx];
+          curTimeTgt = D.tt[idx];
+          drawFrames();
         }};
 
-        window.addEventListener('resize', () => {{ buildBg(); drawFrame(curTime); }});
+        window.addEventListener('resize', () => {{ buildBg(); drawFrames(); }});
         buildBg();
-        drawFrame(curTime);
+        drawFrames();
       </script>
     </body>
     </html>
     """
-    components.html(html, height=canvas_h + 54, scrolling=False)
+    components.html(html, height=canvas_h + 62, scrolling=False)
 
 def plot_multichannel_telemetry(
     dist, channels_cfg, current_idx=0, delta_t=None, compact_layout=False, focus_dist_range=None
@@ -1984,7 +2084,6 @@ if st.session_state.hidden_laps:
         st.session_state.hidden_laps.clear()
         st.rerun()
 
-# --- 距離の内部状態管理 ---
 max_d_int = int(grid_dist[-1]) if len(grid_dist) > 0 else 100
 if "curr_dist_m" not in st.session_state:
     st.session_state.curr_dist_m = min(600, max_d_int)
@@ -2009,7 +2108,6 @@ corner_comps = extract_corner_comparisons(grid_dist, v_ref_arr, v_tgt_arr, dt_ar
 corner_top3, corner_all_df = build_corner_loss_ranking_and_table(corner_comps)
 map_worst_segs = corner_top3 if corner_top3 else segments
 
-# --- コーナージャンプによる拡大範囲＆再生距離範囲の計算 ---
 focus_range = None
 focus_dist_range = None
 zoom_idx = st.session_state.get("zoom_corner_idx")
@@ -2044,9 +2142,11 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# --- 擬似サーキット＋GPSデータ重ね合わせマップ（Canvas版 60fps 滑らか再生） ---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
+elapsed_tgt = df_tgt["elapsed_time"].values if "elapsed_time" in df_tgt.columns else None
 lon_g_ref = df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None
+lon_g_tgt = df_tgt["longitudinal_acc"].values if "longitudinal_acc" in df_tgt.columns else None
+
 render_canvas_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
     grid_dist, current_idx, active_corners, curb_defs=active_curbs,
@@ -2060,9 +2160,10 @@ render_canvas_circuit_map(
     focus_dist_range=focus_dist_range,
     compact_layout=is_compact,
     lon_g_ref=lon_g_ref,
+    lon_g_tgt=lon_g_tgt,
+    elapsed_time_tgt=elapsed_tgt,
 )
 
-# --- マップ直下のコーナーへワンタップ移動＆拡大ボタン ---
 if active_corners:
     st.markdown("<div class='corner-jump-wrap'>", unsafe_allow_html=True)
     j_head_col1, j_head_col2 = st.columns([4.0, 1.0])
@@ -2097,9 +2198,7 @@ if active_corners:
             st.rerun()
     st.markdown("</div>", unsafe_allow_html=True)
 
-# --- 同期HUD（現在速度パネルを削除し、ボトム速度＋最大前後G／最大横Gの差分・枠線を統一） ---
 lat_g_ref = df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None
-lon_g_tgt = df_tgt["longitudinal_acc"].values if "longitudinal_acc" in df_tgt.columns else None
 lat_g_tgt = df_tgt["lateral_acc"].values if "lateral_acc" in df_tgt.columns else None
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit, max_lon_g, max_lat_g, d_lon_g, d_lat_g = get_current_corner_info(
     curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners,
@@ -2156,10 +2255,10 @@ with tab1:
         "rpm_tgt": df_tgt["rpm"].values if "rpm" in df_tgt.columns else None,
         "throttle": df_ref["throttle"].values if "throttle" in df_ref.columns else None,
         "throttle_tgt": df_tgt["throttle"].values if "throttle" in df_tgt.columns else None,
-        "longitudinal_acc": df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None,
-        "longitudinal_acc_tgt": df_tgt["longitudinal_acc"].values if "longitudinal_acc" in df_tgt.columns else None,
-        "lateral_acc": df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None,
-        "lateral_acc_tgt": df_tgt["lateral_acc"].values if "lateral_acc" in df_tgt.columns else None,
+        "longitudinal_acc": lon_g_ref,
+        "longitudinal_acc_tgt": lon_g_tgt,
+        "lateral_acc": lat_g_ref,
+        "lateral_acc_tgt": lat_g_tgt,
         "afr": df_ref["afr"].values if "afr" in df_ref.columns else None,
         "afr_tgt": df_tgt["afr"].values if "afr" in df_tgt.columns else None,
         "coolant_temp": df_ref["coolant_temp"].values if "coolant_temp" in df_ref.columns else None,

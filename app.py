@@ -105,17 +105,29 @@ st.markdown(
         border: none;
         border-top: 1px solid rgba(255, 255, 255, 0.16);
     }
-    /* コースマップ・グラフの上下余白を詰めて中央配置にする */
+    /* コースマップ・グラフの偏りを防ぎ、全幅表示する */
     div[data-testid="stPlotlyChart"] {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        margin-top: -0.4rem;
-        margin-bottom: -0.4rem;
+        display: block;
+        margin-top: -0.25rem;
+        margin-bottom: -0.25rem;
         width: 100%;
     }
     div[data-testid="stPlotlyChart"] > div {
         width: 100% !important;
+    }
+    /* マップ直前のリファレンス／ターゲット識別バー */
+    .map-lap-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+        justify-content: space-between;
+        background: #111318;
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 6px 10px;
+        margin-bottom: 4px;
+        font-size: clamp(0.68rem, 1.8vw, 0.78rem);
+        color: #e6edf3;
     }
     /* st.metric の文字が見切れないようにフォントサイズを適正化 */
     div[data-testid="stMetricValue"] {
@@ -794,7 +806,7 @@ def plot_pseudo_circuit_map(
     track_width=12.0, curv_thresh=0.008, worst_segs=None,
     curb_color_1="#e53935", curb_color_2="#f5f5f5",
     auto_scale_to_gps=True, y_scale_ratio=1.0, focus_range=None,
-    focus_dist_range=None, ref_label="", tgt_label="",
+    focus_dist_range=None, compact_layout=False,
 ):
     fig = go.Figure()
 
@@ -960,7 +972,6 @@ def plot_pseudo_circuit_map(
     else:
         base_span = max(float(np.nanmax(road_x) - np.nanmin(road_x)), float(np.nanmax(road_y) - np.nanmin(road_y)), 200.0)
 
-    # 縁石・コース幅から十分離してテキストボックスを配置
     min_track_clearance = hw + curb_w + max(base_span * 0.085, 24.0)
     min_label_dist = max(base_span * 0.11, 52.0)
     base_dist = max(base_span * 0.12, 46.0)
@@ -985,7 +996,7 @@ def plot_pseudo_circuit_map(
             ax=sf_ax, ay=sf_ay, axref="x", ayref="y",
             text="<b>S/F</b>",
             showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor="#f5c542",
-            font=dict(color="#f5c542", size=11),
+            font=dict(color="#f5c542", size=10 if compact_layout else 11),
             bgcolor="rgba(20, 22, 28, 0.92)",
             bordercolor="#f5c542", borderwidth=1, borderpad=2,
         )
@@ -1017,9 +1028,9 @@ def plot_pseudo_circuit_map(
                     text=f"<b>ロス{rank}位 (+{seg['time_loss_sec']}s)</b>",
                     showarrow=True, arrowhead=2, arrowsize=0.9, arrowwidth=1.5,
                     arrowcolor=border_col,
-                    font=dict(color=font_col, size=11),
+                    font=dict(color=font_col, size=9 if compact_layout else 11),
                     bgcolor=bg_col,
-                    bordercolor=border_col, borderwidth=1, borderpad=3,
+                    bordercolor=border_col, borderwidth=1, borderpad=2 if compact_layout else 3,
                 )
 
     # 8) コーナーラベル（拡大時は画面外をスキップしてDOM負荷を削減）
@@ -1065,12 +1076,12 @@ def plot_pseudo_circuit_map(
                 text=label,
                 showarrow=True, arrowhead=2, arrowsize=0.8, arrowwidth=1.2,
                 arrowcolor=badge_color,
-                font=dict(color=badge_color, size=10),
+                font=dict(color=badge_color, size=8 if compact_layout else 10),
                 bgcolor="rgba(17, 19, 24, 0.92)",
-                bordercolor=badge_color, borderwidth=1, borderpad=3,
+                bordercolor=badge_color, borderwidth=1, borderpad=2 if compact_layout else 3,
             )
 
-    # 9) 現在位置マーカー＆アニメーションフレーム（徹底軽量化：座標のみ更新・上限抑制）
+    # 9) 現在位置マーカー＆アニメーションフレーム（徹底軽量化＋実時間1倍速対応）
     if focus_dist_range is not None:
         f_mask = (dist >= focus_dist_range[0]) & (dist <= focus_dist_range[1])
         valid_pool = np.where(f_mask)[0]
@@ -1082,6 +1093,17 @@ def plot_pseudo_circuit_map(
     max_frames = 50 if focus_dist_range is not None else 75
     n_frames = min(max_frames, len(valid_pool))
     frame_indices = valid_pool[np.linspace(0, len(valid_pool) - 1, n_frames, dtype=int)].tolist()
+
+    if elapsed_time_ref is not None and len(valid_pool) > 1:
+        seg_times = elapsed_time_ref[valid_pool]
+        total_seg_sec = float(np.nanmax(seg_times) - np.nanmin(seg_times))
+        if total_seg_sec <= 0 or not np.isfinite(total_seg_sec):
+            total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
+    else:
+        total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
+
+    dur_1x_ms = max(40, int((total_seg_sec * 1000.0) / max(1, n_frames - 1)))
+    dur_2x_ms = max(25, dur_1x_ms // 2)
 
     init_idx = current_idx if current_idx in valid_pool else frame_indices[0]
     fig.add_trace(go.Scatter(
@@ -1105,12 +1127,15 @@ def plot_pseudo_circuit_map(
     ]
     fig.frames = frames
 
-    dur_1x_ms = 60 if focus_dist_range is not None else 80
-    dur_2x_ms = max(30, dur_1x_ms // 2)
-
     if focus_range is not None:
-        x_range, y_range = focus_range
-        fig_height = 520
+        zx_min, zx_max = focus_range[0]
+        zy_min, zy_max = focus_range[1]
+        span = max(zx_max - zx_min, zy_max - zy_min, 80.0)
+        pad_x = span * (0.28 if compact_layout else 0.16)
+        pad_y = span * (0.20 if compact_layout else 0.14)
+        x_range = [zx_min - pad_x, zx_max + pad_x]
+        y_range = [zy_min - pad_y, zy_max + pad_y]
+        fig_height = 460 if compact_layout else 540
     else:
         extra_x = np.array(callout_xs) if callout_xs else np.array([])
         extra_y = np.array(callout_ys) if callout_ys else np.array([])
@@ -1122,31 +1147,14 @@ def plot_pseudo_circuit_map(
             all_y = np.concatenate([road_y, extra_y])
         x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
         y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
-        x_pad = max((x_max - x_min) * 0.02, 12.0)
-        y_pad = max((y_max - y_min) * 0.03, 12.0)
+        x_pad = max((x_max - x_min) * 0.03, 14.0)
+        y_pad = max((y_max - y_min) * 0.04, 14.0)
         x_range = [x_min - x_pad, x_max + x_pad]
         y_range = [y_min - y_pad, y_max + y_pad]
         span_x = max(x_range[1] - x_range[0], 1.0)
         span_y = max(y_range[1] - y_range[0], 1.0)
         aspect = (span_y / span_x) * max(0.5, float(y_scale_ratio))
-        fig_height = int(np.clip(aspect * 1150, 440, 660))
-
-    # 10) リファレンス・ターゲットの識別ラベルを左下（再生ボタン直上）に配置し、拡大時の重なりを回避
-    if ref_label or tgt_label:
-        fig.add_annotation(
-            xref="paper", yref="paper",
-            x=0.01, y=0.09,
-            xanchor="left", yanchor="bottom",
-            align="left",
-            text=(
-                f"<span style='color:#38d39f;'><b>■ リファレンス</b></span><br>{ref_label}"
-                f"<br><br><span style='color:#ffd54f;'><b>┄ ターゲット</b></span><br>{tgt_label}"
-            ),
-            showarrow=False,
-            font=dict(color="#e6edf3", size=11),
-            bgcolor="rgba(17, 19, 24, 0.90)",
-            bordercolor="#444b5a", borderwidth=1, borderpad=6,
-        )
+        fig_height = int(np.clip(aspect * (980 if compact_layout else 1150), 400, 650))
 
     frame_indices_str = [str(i) for i in frame_indices]
     fig.update_layout(
@@ -1156,22 +1164,22 @@ def plot_pseudo_circuit_map(
         xaxis=dict(
             range=x_range,
             showgrid=False, zeroline=False, showticklabels=False,
-            scaleanchor="y", scaleratio=float(y_scale_ratio), constrain="domain",
+            scaleanchor="y", scaleratio=float(y_scale_ratio),
             domain=[0.0, 1.0],
         ),
         yaxis=dict(
             range=y_range,
             showgrid=False, zeroline=False, showticklabels=False,
-            constrain="domain",
-            domain=[0.06, 1.0],
+            domain=[0.14, 1.0],
         ),
-        margin=dict(l=8, r=8, t=5, b=36),
+        margin=dict(l=4, r=4, t=4, b=52),
         height=fig_height,
         autosize=True,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
-            x=0.01, y=0.0, bgcolor="#1f3b4d", bordercolor="#38d39f",
-            font=dict(color="white", size=11),
+            x=0.01, y=0.01, xanchor="left", yanchor="bottom",
+            bgcolor="#1f3b4d", bordercolor="#38d39f",
+            font=dict(color="white", size=10 if compact_layout else 11),
             buttons=[
                 dict(
                     label="▶ 1x再生",
@@ -1212,7 +1220,10 @@ def plot_pseudo_circuit_map(
             ],
         )],
         sliders=[dict(
-            active=0, x=0.18, y=0.0, len=0.81,
+            active=0,
+            x=0.40 if compact_layout else 0.24,
+            y=0.01,
+            len=0.58 if compact_layout else 0.74,
             bgcolor="#262b36", bordercolor="#444b5a",
             font=dict(color="#aaaaaa", size=9),
             currentvalue=dict(visible=False),
@@ -1973,13 +1984,20 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
         focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
         focus_dist_range = (z_start_m, z_end_m)
 
-# マップ識別ラベル（ラップ名＋タイム）を作成
+# マップ直前の識別バー（拡大時もコース・吹き出しと一切重ならない）
 ref_row = lap_summary.loc[lap_summary["lap_id"] == ref_id]
 tgt_row = lap_summary.loc[lap_summary["lap_id"] == tgt_id]
 ref_time_str = ref_row["タイム"].iloc[0] if not ref_row.empty else "--:--.---"
 tgt_time_str = tgt_row["タイム"].iloc[0] if not tgt_row.empty else "--:--.---"
-ref_label_html = f"{ref_sess}<br>Lap {lap_ref_num} (<b>{ref_time_str}</b>)"
-tgt_label_html = f"{tgt_sess}<br>Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)"
+st.markdown(
+    f"""
+    <div class="map-lap-legend">
+      <div><span style="color:#38d39f;"><b>■ リファレンス</b></span> {ref_sess} Lap {lap_ref_num} (<b>{ref_time_str}</b>)</div>
+      <div><span style="color:#ffd54f;"><b>┄ ターゲット</b></span> {tgt_sess} Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 # --- 擬似サーキット＋GPSデータ重ね合わせマップ ---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
@@ -1994,8 +2012,7 @@ fig_map = plot_pseudo_circuit_map(
     y_scale_ratio=y_scale_ratio,
     focus_range=focus_range,
     focus_dist_range=focus_dist_range,
-    ref_label=ref_label_html,
-    tgt_label=tgt_label_html,
+    compact_layout=is_compact,
 )
 st.plotly_chart(
     fig_map,

@@ -1,3 +1,4 @@
+import base64
 import io
 import os
 import zipfile
@@ -19,26 +20,31 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化＋固定ヘッダー
 st.markdown(
     """
     <style>
     .block-container {
-        padding-top: 0.5rem;
+        padding-top: 0.4rem;
         padding-bottom: 1.0rem;
         padding-left: 0.5rem;
         padding-right: 0.5rem;
         max-width: 100%;
     }
-    /* ボタンのフォントサイズを表と揃え、文字が見切れないように調整 */
+    /* ボタンのフォントサイズを小さくし、「リファレンス」「ターゲット」が完全に見えるよう調整 */
     div[data-testid="stButton"] button {
-        font-size: 0.66rem;
-        padding: 0.0rem 0.25rem;
+        font-size: 0.58rem;
+        padding: 0.0rem 0.15rem;
         min-height: 1.25rem;
         height: 1.25rem;
-        line-height: 1.05;
+        line-height: 1.0;
         white-space: nowrap;
         overflow: visible;
+    }
+    div[data-testid="stButton"] button p {
+        font-size: 0.58rem !important;
+        margin: 0 !important;
+        padding: 0 !important;
     }
     /* ラップ一覧テーブルの行間・要素間ギャップを圧縮 */
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock"],
@@ -62,7 +68,7 @@ st.markdown(
         line-height: 1.05 !important;
     }
     .lap-table-row {
-        font-size: 0.66rem;
+        font-size: 0.64rem;
         line-height: 1.20;
         padding: 0;
         margin: 0;
@@ -94,23 +100,96 @@ st.markdown(
     div[data-testid="stMetricDelta"] {
         font-size: 0.76rem;
     }
-    /* サーキット名タイトルを控えめにしてロゴを引き立てる */
-    .track-header {
+    /* 常時表示される固定ブランド＆サーキット名ヘッダー */
+    .whisk-sticky-header {
+        position: sticky;
+        top: 0;
+        z-index: 999;
+        background-color: #0b111a;
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 8px 14px;
+        margin-bottom: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+    }
+    .whisk-header-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-width: 0;
+    }
+    .whisk-header-logo-img {
+        height: 36px;
+        width: auto;
+        object-fit: contain;
+        border-radius: 4px;
+        display: block;
+    }
+    .whisk-header-logo-text {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.05;
+        padding-right: 12px;
+        border-right: 1px solid #30363d;
+    }
+    .whisk-header-logo-main {
         font-size: 1.15rem;
+        font-weight: 900;
+        font-style: italic;
+        letter-spacing: 1.5px;
+        color: #ffffff;
+    }
+    .whisk-header-logo-sub {
+        font-size: 0.55rem;
+        font-weight: 600;
+        letter-spacing: 3px;
+        color: #d0d7de;
+    }
+    .whisk-track-name {
+        font-size: 1.05rem;
         font-weight: 700;
         color: #e6edf3;
-        margin: 0.1rem 0 0.25rem 0;
-        padding: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
-    .copyright-badge {
+    .whisk-copyright {
         font-size: 0.68rem;
         color: #8b949e;
-        text-align: right;
+        white-space: nowrap;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
+
+# ==============================================================================
+# ロゴ読み込みヘルパー
+# ==============================================================================
+LOGO_CANDIDATES = ["whisk_logo.png", "whisk_logo.jpg", "whisk_logo.jpeg", "assets/whisk_logo.png"]
+
+def get_logo_path() -> str | None:
+    return next((p for p in LOGO_CANDIDATES if os.path.exists(p)), None)
+
+def get_logo_base64_html(logo_path: str | None) -> str:
+    if logo_path:
+        try:
+            ext = os.path.splitext(logo_path)[1].lower().replace(".", "")
+            mime = "jpeg" if ext in ("jpg", "jpeg") else "png"
+            with open(logo_path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("utf-8")
+            return f'<img src="data:image/{mime};base64,{b64}" class="whisk-header-logo-img" alt="WHISK MOTORSPORT" />'
+        except Exception:
+            pass
+    return (
+        '<div class="whisk-header-logo-text">'
+        '<span class="whisk-header-logo-main">WHISK</span>'
+        '<span class="whisk-header-logo-sub">MOTORSPORT</span>'
+        '</div>'
+    )
 
 # ==============================================================================
 # コースプリセット（公式名称・全長・縁石定義）
@@ -1020,7 +1099,7 @@ def plot_pseudo_circuit_map(
 
 def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None):
     channels = [
-        {"name": "速度 (実線:リファレンス / 赤点線:ターゲット)", "data": channels_cfg.get("speed_kmh"), "data2": channels_cfg.get("speed_kmh_tgt"), "color": "#4fc3f7", "unit": "km/h"},
+        {"name": "速度 (実線:リファレンス / 赤点線:ターゲット)", "data": channels_cfg.get("speed_kmh"), "data2": channels_cfg.get("speed_kmh_tgt"), "color": "#4fc3f7", "unit": "km/h", "is_speed": True},
     ]
     if delta_t is not None:
         channels.append({"name": "Delta-T (ターゲット - リファレンス)", "data": delta_t, "data2": None, "color": "#ffd54f", "unit": "s"})
@@ -1051,18 +1130,57 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         color = ch["color"]
 
         if ch.get("type") == "filled_g":
-            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data > 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(56,211,159,0.20)", showlegend=False), row=idx, col=1)
-            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.20)", showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data > 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(56,211,159,0.20)", hoverinfo="skip", showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.20)", hoverinfo="skip", showlegend=False), row=idx, col=1)
             fig.add_hline(y=0, line_width=0.7, line_color="rgba(255,255,255,0.25)", row=idx, col=1)
 
-        fig.add_trace(go.Scattergl(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name="リファレンス", showlegend=False), row=idx, col=1)
-
-        if ch.get("data2") is not None:
+        if ch.get("is_speed") and ch.get("data2") is not None:
             y_data2 = np.asarray(ch["data2"], dtype=float)
-            fig.add_trace(go.Scattergl(x=dist, y=y_data2, mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), name="ターゲット", showlegend=False), row=idx, col=1)
+            dv_arr = y_data2 - y_data
+            status_arr = [speed_diff_status(v, thresh=0.2) for v in dv_arr]
+            customdata = np.stack([y_data2, dv_arr, status_arr], axis=-1)
+            fig.add_trace(go.Scattergl(
+                x=dist, y=y_data, mode="lines",
+                line=dict(color=color, width=1.8),
+                name="リファレンス",
+                customdata=customdata,
+                hovertemplate=(
+                    "距離: %{x:.0f} m<br>"
+                    "リファレンス: %{y:.1f} km/h<br>"
+                    "ターゲット: %{customdata[0]:.1f} km/h<br>"
+                    "速度差: %{customdata[1]:+.1f} km/h (%{customdata[2]})"
+                    "<extra></extra>"
+                ),
+                showlegend=False,
+            ), row=idx, col=1)
+            fig.add_trace(go.Scattergl(
+                x=dist, y=y_data2, mode="lines",
+                line=dict(color="#ff5c5c", width=1.4, dash="dot"),
+                name="ターゲット",
+                hoverinfo="skip",
+                showlegend=False,
+            ), row=idx, col=1)
+        else:
+            fig.add_trace(go.Scattergl(
+                x=dist, y=y_data, mode="lines",
+                line=dict(color=color, width=1.8),
+                name="リファレンス",
+                hovertemplate=f"リファレンス: %{{y:.2f}} {ch['unit']}<extra></extra>",
+                showlegend=False,
+            ), row=idx, col=1)
+
+            if ch.get("data2") is not None:
+                y_data2 = np.asarray(ch["data2"], dtype=float)
+                fig.add_trace(go.Scattergl(
+                    x=dist, y=y_data2, mode="lines",
+                    line=dict(color="#ff5c5c", width=1.4, dash="dot"),
+                    name="ターゲット",
+                    hovertemplate=f"ターゲット: %{{y:.2f}} {ch['unit']}<extra></extra>",
+                    showlegend=False,
+                ), row=idx, col=1)
 
         curr_v = y_data[current_idx] if current_idx < len(y_data) else y_data[-1]
-        fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=7, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
+        fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=7, color="white", line=dict(color=color, width=2)), hoverinfo="skip", showlegend=False), row=idx, col=1)
 
         fig.add_vline(x=curr_d, line_width=1.0, line_dash="dash", line_color="rgba(255,255,255,0.45)", row=idx, col=1)
 
@@ -1102,9 +1220,15 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
         template="plotly_dark",
         paper_bgcolor="#111318",
         plot_bgcolor="#111318",
-        height=135 * len(channels) + 70,
-        margin=dict(l=45, r=15, t=25, b=40),
-        hovermode="x unified",
+        height=135 * len(channels) + 120,
+        margin=dict(l=45, r=15, t=25, b=95),
+        hovermode="x",
+        hoverlabel=dict(
+            bgcolor="rgba(17, 19, 24, 0.95)",
+            bordercolor="#444b5a",
+            font=dict(size=11, color="#e6edf3"),
+            align="left",
+        ),
         spikedistance=-1,
         hoverdistance=-1,
         dragmode="pan",
@@ -1410,8 +1534,7 @@ def sync_tgt_from_sidebar():
 # ==============================================================================
 # サイドバー最上部に WHISK MOTORSPORT ロゴを常時表示
 # ==============================================================================
-LOGO_CANDIDATES = ["whisk_logo.png", "whisk_logo.jpg", "whisk_logo.jpeg", "assets/whisk_logo.png"]
-logo_path = next((p for p in LOGO_CANDIDATES if os.path.exists(p)), None)
+logo_path = get_logo_path()
 if logo_path:
     st.sidebar.image(logo_path, use_container_width=True)
 else:
@@ -1437,6 +1560,20 @@ selected_track = st.sidebar.selectbox("走行コース", list(TRACK_PRESETS.keys
 track_info = TRACK_PRESETS[selected_track]
 car_info = st.sidebar.text_input("車両情報", value=track_info["default_car"])
 use_demo = st.sidebar.checkbox("デモデータで動かす", value=True)
+
+# --- メイン画面最上部にロゴ＋サーキット名＋著作権表記を常時固定表示 ---
+st.markdown(
+    f"""
+    <div class="whisk-sticky-header">
+      <div class="whisk-header-left">
+        {get_logo_base64_html(logo_path)}
+        <div class="whisk-track-name">🏁 {selected_track}</div>
+      </div>
+      <div class="whisk-copyright">© 2027 WHISK MOTORSPORT</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 uploaded_files = st.sidebar.file_uploader(
     "複数セッション読込可 (.csv / .rcz)",
@@ -1576,15 +1713,10 @@ active_curbs = [
     for c_name, d_s, d_e, side_str, col1, col2 in track_info.get("curbs", [])
 ]
 
-# --- 控えめなサーキット名ヘッダー＆著作権表記 ---
-th_col1, th_col2 = st.columns([3.5, 1.5])
-th_col1.markdown(f"<div class='track-header'>🏁 {selected_track}</div>", unsafe_allow_html=True)
-th_col2.markdown("<div class='copyright-badge'>© 2027 WHISK MOTORSPORT</div>", unsafe_allow_html=True)
-
 st.caption("📋 セッション・ラップ一覧（ボタンでリファレンス・ターゲット・非表示を切替）")
 
-# 操作列を広げて「リファレンス」「ターゲット」の文字が見切れないように配置
-hc1, hc2, hc3, hc4, hc5, hc6 = st.columns([1.7, 0.6, 1.1, 0.85, 0.75, 2.3])
+# 操作列を広げて「リファレンス」「ターゲット」の文字が完全に見えるように配置
+hc1, hc2, hc3, hc4, hc5, hc6 = st.columns([1.6, 0.55, 1.05, 0.85, 0.70, 2.55])
 hc1.markdown("<div class='lap-table-row'><b>セッション</b></div>", unsafe_allow_html=True)
 hc2.markdown("<div class='lap-table-row'><b>Lap</b></div>", unsafe_allow_html=True)
 hc3.markdown("<div class='lap-table-row'><b>タイム</b></div>", unsafe_allow_html=True)
@@ -1603,7 +1735,7 @@ with st.container(height=260):
         mark = st.session_state.lap_marks.get(lid, row["状態"])
         mark_badge = f" <code>{mark}</code>" if mark else ""
 
-        c1, c2, c3, c4, c5, c6 = st.columns([1.7, 0.6, 1.1, 0.85, 0.75, 2.3])
+        c1, c2, c3, c4, c5, c6 = st.columns([1.6, 0.55, 1.05, 0.85, 0.70, 2.55])
         c1.markdown(f"<div class='lap-table-row'>{row['セッション']}</div>", unsafe_allow_html=True)
         c2.markdown(f"<div class='lap-table-row'>{row['Lap']}{mark_badge}</div>", unsafe_allow_html=True)
         time_html = f"<b>{row['タイム']}</b>" if is_ref else row["タイム"]
@@ -1611,7 +1743,7 @@ with st.container(height=260):
         c4.markdown(f"<div class='lap-table-row'>{row['ベスト差']}</div>", unsafe_allow_html=True)
         c5.markdown(f"<div class='lap-table-row'>{row['最高速']}</div>", unsafe_allow_html=True)
 
-        b_col1, b_col2, b_col3 = c6.columns([1.25, 1.15, 0.45])
+        b_col1, b_col2, b_col3 = c6.columns([1.35, 1.25, 0.45])
         if b_col1.button(
             "リファレンス" if not is_ref else "✓リファレンス",
             key=f"ref_{lid}",

@@ -46,18 +46,20 @@ st.markdown(
         margin: 0 !important;
         padding: 0 !important;
     }
-    /* コーナージャンプ用ボタンはタップしやすいよう縦長＆大きめに調整 */
-    .corner-jump-section div[data-testid="stButton"] button {
-        font-size: 0.72rem;
-        min-height: 2.35rem;
-        height: auto;
-        padding: 0.35rem 0.3rem;
-        line-height: 1.2;
-        white-space: normal;
+    /* コーナーボタン用：タブレットやスマホでもタップしやすい高さ・文字サイズ・2行対応 */
+    .corner-jump-wrap div[data-testid="stButton"] button {
+        font-size: 0.72rem !important;
+        min-height: 2.3rem !important;
+        height: auto !important;
+        padding: 0.35rem 0.3rem !important;
+        line-height: 1.2 !important;
+        white-space: pre-line !important;
     }
-    .corner-jump-section div[data-testid="stButton"] button p {
+    .corner-jump-wrap div[data-testid="stButton"] button p {
         font-size: 0.72rem !important;
         line-height: 1.2 !important;
+        margin: 0 !important;
+        padding: 0 !important;
     }
     .corner-jump-title {
         font-size: 0.78rem;
@@ -65,6 +67,7 @@ st.markdown(
         line-height: 1.45;
         padding: 6px 0 4px 2px;
         margin: 0;
+        white-space: pre-line;
     }
     /* ラップ一覧テーブルの行間・要素間ギャップを圧縮 */
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock"],
@@ -1940,10 +1943,10 @@ st.plotly_chart(fig_map, use_container_width=True)
 
 # --- マップ直下のコーナーへワンタップ移動＆拡大ボタン（2行見出し＋縦長ボタン） ---
 if active_corners:
-    st.markdown("<div class='corner-jump-section'>", unsafe_allow_html=True)
+    st.markdown("<div class='corner-jump-wrap'>", unsafe_allow_html=True)
     j_head_col1, j_head_col2 = st.columns([4.0, 1.0])
     j_head_col1.markdown(
-        "<div class='corner-jump-title'>コーナーへワンタップ移動＆拡大<br>（ボトム地点）</div>",
+        "<div class='corner-jump-title'>コーナーへワンタップ移動＆拡大\n（ボトム地点）</div>",
         unsafe_allow_html=True,
     )
     if zoom_idx is not None:

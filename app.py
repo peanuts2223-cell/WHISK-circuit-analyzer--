@@ -1290,30 +1290,47 @@ def render_canvas_circuit_map(
           const g = gArr[i] + (gArr[i2] - gArr[i]) * f;
           const dv = vArr[i2] - vArr[i];
           const vTrend = vArr[iNext] - vArr[iPrev];
-          return {{ i, x, y, v, g, dv, vTrend }};
+
+          // スクリーン座標系での進行方向ベクトルから角度を算出
+          const dirA = Math.max(i - 1, D.startIdx);
+          const dirB = Math.min(i + 2, D.endIdx);
+          const [sAx, sAy] = toScreen(xArr[dirA], yArr[dirA]);
+          const [sBx, sBy] = toScreen(xArr[dirB], yArr[dirB]);
+          const angle = Math.atan2(sBy - sAy, sBx - sAx);
+
+          return {{ i, x, y, v, g, dv, vTrend, angle }};
         }}
 
         function drawMarker(pt, tag, ringColor) {{
           const mStyle = accelMarkerStyle(pt.g, pt.dv, pt.vTrend);
           const [sx, sy] = toScreen(pt.x, pt.y);
 
-          ctx.beginPath();
           if (tag === 'T') {{
-            // ターゲット: 三角（▲）
-            const r = 9.0;
-            ctx.moveTo(sx, sy - r);
-            ctx.lineTo(sx + r * 0.9, sy + r * 0.72);
-            ctx.lineTo(sx - r * 0.9, sy + r * 0.72);
+            // ターゲット: 進行方向に頂点が向く二等辺三角形
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.rotate(pt.angle);
+            ctx.beginPath();
+            ctx.moveTo(11.0, 0);     // 頂点（進行方向）
+            ctx.lineTo(-8.0, 6.0);   // 後方右
+            ctx.lineTo(-8.0, -6.0);  // 後方左
             ctx.closePath();
+            ctx.fillStyle = mStyle.fill;
+            ctx.fill();
+            ctx.lineWidth = 2.0;
+            ctx.strokeStyle = ringColor;
+            ctx.stroke();
+            ctx.restore();
           }} else {{
             // リファレンス: 丸（●）
+            ctx.beginPath();
             ctx.arc(sx, sy, 7.0, 0, Math.PI * 2);
+            ctx.fillStyle = mStyle.fill;
+            ctx.fill();
+            ctx.lineWidth = 2.2;
+            ctx.strokeStyle = ringColor;
+            ctx.stroke();
           }}
-          ctx.fillStyle = mStyle.fill;
-          ctx.fill();
-          ctx.lineWidth = 2.2;
-          ctx.strokeStyle = ringColor;
-          ctx.stroke();
 
           const label = tag + ' ' + Math.round(pt.v) + ' km/h';
           ctx.font = 'bold 11px sans-serif';

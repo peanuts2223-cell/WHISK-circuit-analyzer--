@@ -1239,17 +1239,17 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None,
     if delta_t is not None:
         channels.append({"name": "Delta-T (— 実線:ターゲット - リファレンス)", "data": delta_t, "data2": None, "color": "#ffd54f", "unit": "s"})
     if channels_cfg.get("rpm") is not None:
-        channels.append({"name": "エンジン回転数 (— Ref / ┄ Tgt)", "data": channels_cfg["rpm"], "data2": channels_cfg.get("rpm_tgt"), "color": "#ffb74d", "unit": "rpm"})
+        channels.append({"name": "エンジン回転数 (— リファレンス / ┄ ターゲット)", "data": channels_cfg["rpm"], "data2": channels_cfg.get("rpm_tgt"), "color": "#ffb74d", "unit": "rpm"})
     if channels_cfg.get("throttle") is not None:
-        channels.append({"name": "スロットル開度 (— Ref / ┄ Tgt)", "data": channels_cfg["throttle"], "data2": channels_cfg.get("throttle_tgt"), "color": "#aed581", "unit": "%"})
+        channels.append({"name": "スロットル開度 (— リファレンス / ┄ ターゲット)", "data": channels_cfg["throttle"], "data2": channels_cfg.get("throttle_tgt"), "color": "#aed581", "unit": "%"})
     if channels_cfg.get("longitudinal_acc") is not None:
-        channels.append({"name": "前後G (— Ref / ┄ Tgt)", "data": channels_cfg["longitudinal_acc"], "data2": channels_cfg.get("longitudinal_acc_tgt"), "color": "#e0e0e0", "unit": "G", "type": "filled_g"})
+        channels.append({"name": "前後G (— リファレンス / ┄ ターゲット)", "data": channels_cfg["longitudinal_acc"], "data2": channels_cfg.get("longitudinal_acc_tgt"), "color": "#e0e0e0", "unit": "G", "type": "filled_g"})
     if channels_cfg.get("lateral_acc") is not None:
-        channels.append({"name": "横G (— Ref / ┄ Tgt)", "data": channels_cfg["lateral_acc"], "data2": channels_cfg.get("lateral_acc_tgt"), "color": "#80cbc4", "unit": "G"})
+        channels.append({"name": "横G (— リファレンス / ┄ ターゲット)", "data": channels_cfg["lateral_acc"], "data2": channels_cfg.get("lateral_acc_tgt"), "color": "#80cbc4", "unit": "G"})
     if channels_cfg.get("afr") is not None:
-        channels.append({"name": "空燃比 (— Ref / ┄ Tgt)", "data": channels_cfg["afr"], "data2": channels_cfg.get("afr_tgt"), "color": "#f06292", "unit": "AFR"})
+        channels.append({"name": "空燃比 (— リファレンス / ┄ ターゲット)", "data": channels_cfg["afr"], "data2": channels_cfg.get("afr_tgt"), "color": "#f06292", "unit": "AFR"})
     if channels_cfg.get("coolant_temp") is not None:
-        channels.append({"name": "水温 (— Ref / ┄ Tgt)", "data": channels_cfg["coolant_temp"], "data2": channels_cfg.get("coolant_temp_tgt"), "color": "#ef5350", "unit": "°C"})
+        channels.append({"name": "水温 (— リファレンス / ┄ ターゲット)", "data": channels_cfg["coolant_temp"], "data2": channels_cfg.get("coolant_temp_tgt"), "color": "#ef5350", "unit": "°C"})
 
     fig = make_subplots(
         rows=len(channels), cols=1,

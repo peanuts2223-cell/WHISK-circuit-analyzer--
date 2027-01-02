@@ -19,24 +19,38 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD文字サイズ最適化
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル最適化
 st.markdown(
     """
     <style>
     .block-container {
-        padding-top: 1.2rem;
+        padding-top: 0.8rem;
         padding-bottom: 1.5rem;
-        padding-left: 1.0rem;
-        padding-right: 1.0rem;
+        padding-left: 0.4rem;
+        padding-right: 0.4rem;
         max-width: 100%;
     }
     /* コーナー移動ボタン等の文字が見切れないようにサイズ・余白を調整 */
     div[data-testid="stButton"] button {
-        font-size: 0.78rem;
-        padding: 0.35rem 0.4rem;
+        font-size: 0.74rem;
+        padding: 0.2rem 0.3rem;
+        min-height: 1.8rem;
+        line-height: 1.1;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+    /* ラップ一覧テーブルの文字を小さくコンパクトにし、10ラップ見やすく表示 */
+    .lap-table-row {
+        font-size: 0.78rem;
+        line-height: 1.2;
+        padding-top: 0.15rem;
+        padding-bottom: 0.15rem;
+    }
+    .lap-divider {
+        margin: 0.15rem 0;
+        border: none;
+        border-top: 1px solid rgba(255, 255, 255, 0.14);
     }
     /* st.metric の文字が見切れないようにフォントサイズを適正化 */
     div[data-testid="stMetricValue"] {
@@ -56,7 +70,7 @@ st.markdown(
 # ==============================================================================
 # コースプリセット（公式名称・全長・縁石定義）
 # ※curbs: (区間名, 開始m, 終了m, サイド "left"/"right"（進行方向基準）, 色1, 色2)
-#   - 1コーナーと2コーナーを分割
+#   - 1コーナー・2コーナーの外側（アウト側）縁石を追加し、全長・色を全面見直し
 #   - ダンロップをNIPPOコーナーへ変更
 #   - デグナー1つ目の距離位置を整合
 # ==============================================================================
@@ -87,13 +101,15 @@ TRACK_PRESETS = {
             ("ホームストレート", 0, 500),
             ("西ストレート", 4180, 4750),
         ],
-        # 鈴鹿サーキット イン側・アウト側 縁石定義
+        # 鈴鹿サーキット イン側・アウト側 縁石定義（1・2コーナー外側含む全面見直し版）
         "curbs": [
-            # 1コーナー（右）
-            ("1コーナー イン", 580, 730, "right", "#e53935", "#f5f5f5"),
-            # 2コーナー（右）
-            ("2コーナー イン", 780, 930, "right", "#e53935", "#f5f5f5"),
-            ("2コーナー 出口アウト", 890, 1010, "left", "#e53935", "#f5f5f5"),
+            # 1コーナー（右）※進入アウト・イン・出口アウト
+            ("1コーナー 進入アウト", 490, 575, "left", "#e53935", "#f5f5f5"),
+            ("1コーナー イン", 570, 740, "right", "#e53935", "#f5f5f5"),
+            ("1コーナー 出口アウト", 700, 780, "left", "#e53935", "#f5f5f5"),
+            # 2コーナー（右）※イン・出口アウト（長め）
+            ("2コーナー イン", 775, 940, "right", "#e53935", "#f5f5f5"),
+            ("2コーナー 出口アウト", 870, 1020, "left", "#e53935", "#f5f5f5"),
             # S字（左→右→左）
             ("S字1 進入アウト", 980, 1030, "right", "#e53935", "#f5f5f5"),
             ("S字1 イン", 1015, 1110, "left", "#e53935", "#f5f5f5"),
@@ -108,21 +124,21 @@ TRACK_PRESETS = {
             # NIPPOコーナー（左）
             ("NIPPO イン", 1740, 1910, "left", "#e53935", "#f5f5f5"),
             ("NIPPO 出口アウト", 1880, 1995, "right", "#e53935", "#f5f5f5"),
-            # デグナー1（右）※位置整合
+            # デグナー1（右）
             ("デグナー1 進入アウト", 2030, 2085, "left", "#e53935", "#f5f5f5"),
             ("デグナー1 イン", 2080, 2170, "right", "#e53935", "#f5f5f5"),
             ("デグナー1 出口アウト", 2145, 2245, "left", "#e53935", "#f5f5f5"),
-            # デグナー2（右）※イン・出口アウト（立体交差手前まで）
+            # デグナー2（右）
             ("デグナー2 イン", 2270, 2380, "right", "#e53935", "#f5f5f5"),
             ("デグナー2 出口アウト", 2360, 2530, "left", "#e53935", "#f5f5f5"),
-            # ヘアピン（左）※進入アウト・イン・出口アウト
+            # ヘアピン（左）
             ("ヘアピン 進入アウト", 2680, 2750, "right", "#e53935", "#f5f5f5"),
             ("ヘアピン イン", 2755, 2920, "left", "#e53935", "#f5f5f5"),
             ("ヘアピン 出口アウト", 2890, 3060, "right", "#e53935", "#f5f5f5"),
             # 200R（右）
             ("200R イン", 3180, 3420, "right", "#e53935", "#f5f5f5"),
             ("200R 出口アウト", 3380, 3480, "left", "#e53935", "#f5f5f5"),
-            # スプーン（左複合）※入口イン・中間アウト・出口イン・出口アウト
+            # スプーン（左複合）
             ("スプーン入口 進入アウト", 3550, 3620, "right", "#e53935", "#f5f5f5"),
             ("スプーン入口 イン", 3610, 3800, "left", "#e53935", "#f5f5f5"),
             ("スプーン中間 アウト", 3780, 3870, "right", "#e53935", "#f5f5f5"),
@@ -372,9 +388,13 @@ def generate_demo_df() -> pd.DataFrame:
         ("AMセッション", 1, -18.0, 0.0),
         ("AMセッション", 2, -6.0, 1.2),
         ("AMセッション", 3, -1.5, 0.5),
+        ("AMセッション", 4, -3.0, 0.3),
+        ("AMセッション", 5, -4.5, -0.2),
         ("PMセッション", 1, -8.0, -0.6),
         ("PMセッション", 2, -2.0, -0.8),
         ("PMセッション", 3, 0.0, 0.0),
+        ("PMセッション", 4, -1.0, 0.4),
+        ("PMセッション", 5, -2.5, -0.3),
     ]
     for sess, lap_num, spd_bias, offset_amp in lap_configs:
         speed = np.maximum(55, 130 + 42 * np.sin(dist / 280) + 22 * np.cos(dist / 130) + spd_bias)
@@ -482,7 +502,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋吹き出し非干渉＆ボトム差表示付き擬似サーキット）
+# 3. グラフ描画コンポーネント（ミニマップ＋拡大表示＆1・2コーナー外側縁石対応マップ）
 # ==============================================================================
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
@@ -635,7 +655,7 @@ def plot_pseudo_circuit_map(
     ))
 
     # 3) 縁石の描画（イン側・アウト側を厳密に配置）
-    curb_w = max(1.8, track_width * 0.20)
+    curb_w = max(1.8, track_width * 0.22)
     if show_curbs:
         n = len(cx)
         if curb_defs:
@@ -663,13 +683,13 @@ def plot_pseudo_circuit_map(
                 if c1_x:
                     fig.add_trace(go.Scatter(
                         x=c1_x, y=c1_y, mode="lines",
-                        line=dict(color=col1, width=3.8),
+                        line=dict(color=col1, width=4.0),
                         hoverinfo="skip", showlegend=False,
                     ))
                 if c2_x:
                     fig.add_trace(go.Scatter(
                         x=c2_x, y=c2_y, mode="lines",
-                        line=dict(color=col2, width=3.8),
+                        line=dict(color=col2, width=4.0),
                         hoverinfo="skip", showlegend=False,
                     ))
         else:
@@ -891,8 +911,8 @@ def plot_pseudo_circuit_map(
             all_y = np.concatenate([road_y, extra_y])
         x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
         y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
-        x_pad = max((x_max - x_min) * 0.05, 25.0)
-        y_pad = max((y_max - y_min) * 0.07, 25.0)
+        x_pad = max((x_max - x_min) * 0.03, 18.0)
+        y_pad = max((y_max - y_min) * 0.05, 18.0)
         x_range = [x_min - x_pad, x_max + x_pad]
         y_range = [y_min - y_pad, y_max + y_pad]
 
@@ -911,7 +931,7 @@ def plot_pseudo_circuit_map(
             constrain="domain",
         ),
         margin=dict(l=0, r=0, t=0, b=48),
-        height=720,
+        height=880,
         autosize=True,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
@@ -1473,34 +1493,36 @@ active_curbs = [
     for c_name, d_s, d_e, side_str, col1, col2 in track_info.get("curbs", [])
 ]
 
-# --- タイトル & ボタン付きラップ一覧テーブル ---
+# --- タイトル & 10ラップ見やすく収まる区切り線付きラップ一覧テーブル ---
 st.title(f"🏁 {selected_track}")
 st.caption("📋 セッション・ラップ一覧（ボタンで表示・比較・非表示を切替）")
 
-hc1, hc2, hc3, hc4, hc5, hc6 = st.columns([1.8, 0.8, 1.3, 1.0, 0.9, 1.8])
-hc1.markdown("**セッション**")
-hc2.markdown("**Lap**")
-hc3.markdown("**タイム**")
-hc4.markdown("**ベスト差**")
-hc5.markdown("**最高速**")
-hc6.markdown("**操作**")
+hc1, hc2, hc3, hc4, hc5, hc6 = st.columns([1.8, 0.7, 1.2, 0.9, 0.8, 1.8])
+hc1.markdown("<div class='lap-table-row'><b>セッション</b></div>", unsafe_allow_html=True)
+hc2.markdown("<div class='lap-table-row'><b>Lap</b></div>", unsafe_allow_html=True)
+hc3.markdown("<div class='lap-table-row'><b>タイム</b></div>", unsafe_allow_html=True)
+hc4.markdown("<div class='lap-table-row'><b>ベスト差</b></div>", unsafe_allow_html=True)
+hc5.markdown("<div class='lap-table-row'><b>最高速</b></div>", unsafe_allow_html=True)
+hc6.markdown("<div class='lap-table-row'><b>操作</b></div>", unsafe_allow_html=True)
+st.markdown("<hr class='lap-divider'>", unsafe_allow_html=True)
 
 visible_summary = lap_summary[~lap_summary["lap_id"].isin(st.session_state.hidden_laps)]
 
-with st.container(height=220):
+with st.container(height=420):
     for _, row in visible_summary.iterrows():
         lid = row["lap_id"]
         is_ref = (lid == st.session_state.ref_id)
         is_tgt = (lid == st.session_state.tgt_id)
         mark = st.session_state.lap_marks.get(lid, row["状態"])
-        mark_badge = f" `{mark}`" if mark else ""
+        mark_badge = f" <code>{mark}</code>" if mark else ""
 
-        c1, c2, c3, c4, c5, c6 = st.columns([1.8, 0.8, 1.3, 1.0, 0.9, 1.8])
-        c1.write(f"{row['セッション']}")
-        c2.write(f"{row['Lap']}{mark_badge}")
-        c3.write(f"**{row['タイム']}**" if is_ref else row["タイム"])
-        c4.write(row["ベスト差"])
-        c5.write(row["最高速"])
+        c1, c2, c3, c4, c5, c6 = st.columns([1.8, 0.7, 1.2, 0.9, 0.8, 1.8])
+        c1.markdown(f"<div class='lap-table-row'>{row['セッション']}</div>", unsafe_allow_html=True)
+        c2.markdown(f"<div class='lap-table-row'>{row['Lap']}{mark_badge}</div>", unsafe_allow_html=True)
+        time_html = f"<b>{row['タイム']}</b>" if is_ref else row["タイム"]
+        c3.markdown(f"<div class='lap-table-row'>{time_html}</div>", unsafe_allow_html=True)
+        c4.markdown(f"<div class='lap-table-row'>{row['ベスト差']}</div>", unsafe_allow_html=True)
+        c5.markdown(f"<div class='lap-table-row'>{row['最高速']}</div>", unsafe_allow_html=True)
 
         b_col1, b_col2, b_col3 = c6.columns([1.1, 1.1, 0.6])
         if b_col1.button(
@@ -1524,6 +1546,9 @@ with st.container(height=220):
         if b_col3.button("×", key=f"hide_{lid}", help="このラップを非表示", use_container_width=True):
             st.session_state.hidden_laps.add(lid)
             st.rerun()
+
+        # 1ラップごとに区切り線を表示
+        st.markdown("<hr class='lap-divider'>", unsafe_allow_html=True)
 
 mk0, mk1, mk2, mk3, mk4 = st.columns([1.2, 0.8, 0.8, 0.8, 3.0])
 mk0.markdown("**印を付ける**")
@@ -1575,7 +1600,7 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
         pad = max(zx_max - zx_min, zy_max - zy_min, 60.0) * 0.35
         focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
 
-# --- 擬似サーキット＋GPSデータ重ね合わせマップ（フルワイド横長表示）---
+# --- 擬似サーキット＋GPSデータ重ね合わせマップ（フルワイド拡大表示）---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,

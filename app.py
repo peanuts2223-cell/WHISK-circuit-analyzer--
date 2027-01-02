@@ -27,7 +27,7 @@ st.markdown(
     """
     <style>
     .block-container {
-        padding-top: 0.4rem;
+        padding-top: 2.6rem;
         padding-bottom: 1.0rem;
         padding-left: 0.5rem;
         padding-right: 0.5rem;
@@ -176,6 +176,7 @@ st.markdown(
     /* iPhoneなどのモバイル画面向け自動サイズ調整 */
     @media (max-width: 768px) {
         .block-container {
+            padding-top: 2.4rem;
             padding-left: 0.35rem;
             padding-right: 0.35rem;
         }
@@ -199,17 +200,15 @@ st.markdown(
 # ==============================================================================
 # ロゴ読み込みヘルパー（添付ダークロゴ最優先 ＋ サイドバーアップロード対応）
 # ==============================================================================
-FORK_LOGO_CANDIDATES = [
+FIXED_LOGO_CANDIDATES = [
+    "df107c49-0a15-48c9-801a-9e9d1cb4466d-1_all_35151.jpg",
+    "assets/df107c49-0a15-48c9-801a-9e9d1cb4466d-1_all_35151.jpg",
     "whisk_logo_dark.jpg", "whisk_logo_dark.jpeg", "whisk_logo.jpg", "whisk_logo.jpeg",
     "assets/whisk_logo_dark.jpg", "assets/whisk_logo.jpg",
     "whisk_logo.png", "assets/whisk_logo.png",
 ]
 
-LOGO_CANDIDATES = [
-    "whisk_logo_dark.jpg", "whisk_logo_dark.jpeg", "whisk_logo.jpg", "whisk_logo.jpeg",
-    "assets/whisk_logo_dark.jpg", "assets/whisk_logo.jpg",
-    "whisk_logo.png", "assets/whisk_logo.png",
-]
+LOGO_CANDIDATES = FIXED_LOGO_CANDIDATES
 
 def _read_first_existing(candidates: list[str]) -> tuple[bytes | None, str]:
     found = next((p for p in candidates if os.path.exists(p)), None)
@@ -782,13 +781,13 @@ def get_current_corner_info(
     max_lon_ref = float(np.nanmax(np.abs(lon_g_ref))) if lon_g_ref is not None else np.nan
     max_lat_ref = float(np.nanmax(np.abs(lat_g_ref))) if lat_g_ref is not None else np.nan
     max_lon_tgt = float(np.nanmax(np.abs(lon_g_tgt))) if lon_g_tgt is not None else np.nan
-    max_lat_tgt = float(np.nanmax(np.abs(lat_g_tgt))) if lat_g_tgt is not None else np.nan
+    max_lat_tgt = float(np.nanmax(np.abs(lat_g_tgt))) if lon_g_tgt is not None else np.nan
     d_lon_g = (max_lon_tgt - max_lon_ref) if (np.isfinite(max_lon_ref) and np.isfinite(max_lon_tgt)) else np.nan
     d_lat_g = (max_lat_tgt - max_lat_ref) if (np.isfinite(max_lat_ref) and np.isfinite(max_lat_tgt)) else np.nan
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan, max_lon_ref, max_lat_ref, d_lon_g, d_lat_g
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ＋ズーム/パン＋個別再生）
+# 3. グラフ描画コンポーネント（Canvas版 ベクター直接描画 60fps サーキットマップ）
 # ==============================================================================
 def _smooth_closed_curve(arr, window=5):
     if window <= 1:
@@ -903,12 +902,16 @@ def render_canvas_circuit_map(
             ax, ay = float(x_ref[min_i]), float(y_ref[min_i])
             if not (bounds[0] <= ax <= bounds[1] and bounds[2] <= ay <= bounds[3]):
                 continue
+            out_sign = -1.0 if curvature[min_i] >= 0 else 1.0
+            onx, ony = float(nx[min_i] * out_sign), float(ny[min_i] * out_sign)
             vr = float(speed_ref[min_i])
             vt = float(np.min(speed_tgt[idxs]))
             dv = vt - vr
             col = corner_bottom_diff_color(dv, thresh=0.2)
             corners_payload.append({
-                "name": name, "x": round(ax, 1), "y": round(ay, 1),
+                "name": name,
+                "x": round(ax, 1), "y": round(ay, 1),
+                "ox": round(onx, 3), "oy": round(ony, 3),
                 "text": f"B {vr:.0f}/{vt:.0f} ({dv:+.1f})", "color": col,
             })
 
@@ -1039,25 +1042,22 @@ def render_canvas_circuit_map(
         const D = {json.dumps(payload)};
         const cv = document.getElementById('cv');
         const ctx = cv.getContext('2d');
-        const off = document.createElement('canvas');
-        const octx = off.getContext('2d');
         const slider = document.getElementById('slider');
         const spdBadge = document.getElementById('spdBadge');
         const zoomBadge = document.getElementById('zoomBadge');
 
         let dpr = Math.min(window.devicePixelRatio || 1, 2);
-        let W = 0, H = 0, scale = 1, ox = 0, oy = 0;
+        let W = 0, H = 0, baseScale = 1, baseOx = 0, baseOy = 0;
 
-        // ズーム・パン状態
         let viewZoom = 1.0;
         let panX = 0.0;
         let panY = 0.0;
         const MIN_ZOOM = 0.6;
-        const MAX_ZOOM = 8.0;
+        const MAX_ZOOM = 10.0;
 
         function clampPan() {{
-          const maxPx = W * Math.max(0.5, viewZoom * 0.85);
-          const maxPy = H * Math.max(0.5, viewZoom * 0.85);
+          const maxPx = W * Math.max(0.5, viewZoom * 0.90);
+          const maxPy = H * Math.max(0.5, viewZoom * 0.90);
           panX = Math.max(-maxPx, Math.min(maxPx, panX));
           panY = Math.max(-maxPy, Math.min(maxPy, panY));
         }}
@@ -1078,128 +1078,159 @@ def render_canvas_circuit_map(
         }}
 
         function toScreen(x, y) {{
-          return [ox + (x - D.bounds[0]) * scale, oy + (D.bounds[3] - y) * scale * D.yScale];
+          const bx = baseOx + (x - D.bounds[0]) * baseScale;
+          const by = baseOy + (D.bounds[3] - y) * baseScale * D.yScale;
+          return [bx * viewZoom + panX, by * viewZoom + panY];
         }}
 
-        function buildBg() {{
+        function resizeCanvas() {{
           const rect = cv.getBoundingClientRect();
           W = Math.max(300, Math.floor(rect.width));
           H = Math.max(200, Math.floor(rect.height));
-          cv.width = off.width = W * dpr;
-          cv.height = off.height = H * dpr;
+          cv.width = W * dpr;
+          cv.height = H * dpr;
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
           const bw = D.bounds[1] - D.bounds[0];
           const bh = (D.bounds[3] - D.bounds[2]) * D.yScale;
-          scale = Math.min((W - 24) / bw, (H - 24) / bh);
-          ox = (W - bw * scale) / 2;
-          oy = (H - bh * scale) / 2;
+          baseScale = Math.min((W - 24) / bw, (H - 24) / bh);
+          baseOx = (W - bw * baseScale) / 2;
+          baseOy = (H - bh * baseScale) / 2;
+        }}
 
-          octx.fillStyle = '#1d2b1d';
-          octx.fillRect(0, 0, W, H);
+        function drawCourseVector() {{
+          const sScale = baseScale * viewZoom;
+          ctx.fillStyle = '#1d2b1d';
+          ctx.fillRect(0, 0, W, H);
 
           for (const cb of D.curbs) {{
-            octx.beginPath();
-            cb.pts.forEach((p, idx) => {{
+            ctx.beginPath();
+            for (let k = 0; k < cb.pts.length; k++) {{
+              const p = cb.pts[k];
               const [sx, sy] = toScreen(p[0], p[1]);
-              if (idx === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
-            }});
-            octx.closePath();
-            octx.fillStyle = cb.color;
-            octx.fill();
+              if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+            }}
+            ctx.closePath();
+            ctx.fillStyle = cb.color;
+            ctx.fill();
           }}
 
-          octx.beginPath();
+          ctx.beginPath();
           for (let i = 0; i < D.lx.length; i++) {{
             const [sx, sy] = toScreen(D.lx[i], D.ly[i]);
-            if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+            if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
           }}
           for (let i = D.rx.length - 1; i >= 0; i--) {{
             const [sx, sy] = toScreen(D.rx[i], D.ry[i]);
-            octx.lineTo(sx, sy);
+            ctx.lineTo(sx, sy);
           }}
-          octx.closePath();
-          octx.fillStyle = '#2f333a';
-          octx.fill();
+          ctx.closePath();
+          ctx.fillStyle = '#2f333a';
+          ctx.fill();
 
-          octx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-          octx.lineWidth = 1.4;
-          octx.beginPath();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+          ctx.lineWidth = Math.min(2.2, Math.max(1.0, 1.3 * Math.pow(viewZoom, 0.25)));
+          ctx.beginPath();
           for (let i = 0; i < D.lx.length; i++) {{
             const [sx, sy] = toScreen(D.lx[i], D.ly[i]);
-            if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+            if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
           }}
-          octx.closePath();
-          octx.stroke();
+          ctx.closePath();
+          ctx.stroke();
 
-          octx.beginPath();
+          ctx.beginPath();
           for (let i = 0; i < D.rx.length; i++) {{
             const [sx, sy] = toScreen(D.rx[i], D.ry[i]);
-            if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+            if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
           }}
-          octx.closePath();
-          octx.stroke();
+          ctx.closePath();
+          ctx.stroke();
 
           for (const ls of D.losses) {{
-            octx.beginPath();
-            ls.pts.forEach((p, idx) => {{
+            ctx.beginPath();
+            for (let k = 0; k < ls.pts.length; k++) {{
+              const p = ls.pts[k];
               const [sx, sy] = toScreen(p[0], p[1]);
-              if (idx === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
-            }});
-            octx.strokeStyle = ls.color;
-            octx.globalAlpha = 0.72;
-            octx.lineWidth = Math.max(4, D.trackWidth * scale * 0.45);
-            octx.stroke();
-            octx.globalAlpha = 1.0;
+              if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+            }}
+            ctx.strokeStyle = ls.color;
+            ctx.globalAlpha = 0.55;
+            ctx.lineWidth = Math.max(3.5, Math.min(18.0, D.trackWidth * sScale * 0.42));
+            ctx.stroke();
+            ctx.globalAlpha = 1.0;
           }}
 
           if (D.showTgt) {{
-            octx.beginPath();
-            octx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.setLineDash([6, 4]);
             for (let i = 0; i < D.xt.length; i++) {{
               const [sx, sy] = toScreen(D.xt[i], D.yt[i]);
-              if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+              if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
             }}
-            octx.strokeStyle = 'rgba(255, 213, 79, 0.75)';
-            octx.lineWidth = 1.6;
-            octx.stroke();
-            octx.setLineDash([]);
+            ctx.strokeStyle = 'rgba(255, 213, 79, 0.85)';
+            ctx.lineWidth = Math.min(2.6, Math.max(1.3, 1.5 * Math.pow(viewZoom, 0.15)));
+            ctx.stroke();
+            ctx.setLineDash([]);
           }}
 
-          octx.beginPath();
+          ctx.beginPath();
           for (let i = 0; i < D.xr.length; i++) {{
             const [sx, sy] = toScreen(D.xr[i], D.yr[i]);
-            if (i === 0) octx.moveTo(sx, sy); else octx.lineTo(sx, sy);
+            if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
           }}
-          octx.strokeStyle = '#38d39f';
-          octx.lineWidth = 2.0;
-          octx.stroke();
+          ctx.strokeStyle = '#38d39f';
+          ctx.lineWidth = Math.min(3.0, Math.max(1.6, 1.8 * Math.pow(viewZoom, 0.15)));
+          ctx.stroke();
 
           const [sf1x, sf1y] = toScreen(D.sf[0][0], D.sf[0][1]);
           const [sf2x, sf2y] = toScreen(D.sf[1][0], D.sf[1][1]);
-          octx.beginPath();
-          octx.moveTo(sf1x, sf1y); octx.lineTo(sf2x, sf2y);
-          octx.strokeStyle = '#f5c542';
-          octx.lineWidth = 3.5;
-          octx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(sf1x, sf1y); ctx.lineTo(sf2x, sf2y);
+          ctx.strokeStyle = '#f5c542';
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
 
-          octx.font = 'bold 10px sans-serif';
+          ctx.font = 'bold 10px sans-serif';
+          const halfTrackPx = (D.trackWidth * sScale) * 0.5;
+          const offsetPx = Math.max(26, halfTrackPx + 22);
           for (const c of D.corners) {{
-            const [sx, sy] = toScreen(c.x, c.y);
-            octx.fillStyle = c.color;
-            octx.beginPath(); octx.arc(sx, sy, 3.5, 0, Math.PI * 2); octx.fill();
+            const [ax, ay] = toScreen(c.x, c.y);
+            if (ax < -120 || ax > W + 120 || ay < -120 || ay > H + 120) continue;
+
+            const dxS = c.ox;
+            const dyS = -c.oy * D.yScale;
+            const dLen = Math.max(0.001, Math.hypot(dxS, dyS));
+            const ux = dxS / dLen;
+            const uy = dyS / dLen;
+
+            const lx = ax + ux * offsetPx;
+            const ly = ay + uy * offsetPx;
+
+            ctx.beginPath();
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(lx, ly);
+            ctx.strokeStyle = c.color;
+            ctx.globalAlpha = 0.72;
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+            ctx.globalAlpha = 1.0;
+
+            ctx.fillStyle = c.color;
+            ctx.beginPath();
+            ctx.arc(ax, ay, 3.0, 0, Math.PI * 2);
+            ctx.fill();
+
             const txt = c.name + ' ' + c.text;
-            const tw = octx.measureText(txt).width + 8;
-            octx.fillStyle = 'rgba(17,19,24,0.90)';
-            octx.fillRect(sx - tw / 2, sy - 22, tw, 15);
-            octx.strokeStyle = c.color;
-            octx.lineWidth = 1.2;
-            octx.strokeRect(sx - tw / 2, sy - 22, tw, 15);
-            octx.fillStyle = c.color;
-            octx.textAlign = 'center';
-            octx.textBaseline = 'middle';
-            octx.fillText(txt, sx, sy - 14.5);
+            const tw = ctx.measureText(txt).width + 8;
+            ctx.fillStyle = 'rgba(17,19,24,0.92)';
+            ctx.fillRect(lx - tw / 2, ly - 8, tw, 16);
+            ctx.strokeStyle = c.color;
+            ctx.lineWidth = 1.1;
+            ctx.strokeRect(lx - tw / 2, ly - 8, tw, 16);
+            ctx.fillStyle = c.color;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(txt, lx, ly);
           }}
         }}
 
@@ -1209,21 +1240,20 @@ def render_canvas_circuit_map(
         let playTgt = false;
         let lastTs = null;
 
-        // 前後G＋車速変化（直近・トレンド）を併用したハイブリッド加減速判定
         function accelMarkerStyle(gVal, vDelta, vTrend) {{
           const isDecelBySpeed = (vDelta < -0.35 && vTrend < -0.25);
           const isAccelBySpeed = (vDelta >= -0.20 || vTrend >= 0.05);
 
           if (gVal < -0.18 && isDecelBySpeed) {{
-            return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
+            return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }};
           }}
           if (gVal >= -0.18 && isAccelBySpeed) {{
-            return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}; // 加速: 緑
+            return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }};
           }}
           if (vTrend < -0.5) {{
-            return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
+            return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }};
           }}
-          return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}; // 加速: 緑
+          return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }};
         }}
 
         function interpAtTime(tArr, xArr, yArr, vArr, gArr, tVal) {{
@@ -1246,59 +1276,45 @@ def render_canvas_circuit_map(
         function drawMarker(pt, tag, ringColor) {{
           const mStyle = accelMarkerStyle(pt.g, pt.dv, pt.vTrend);
           const [sx, sy] = toScreen(pt.x, pt.y);
-          const r = 7.5 / Math.sqrt(viewZoom);
+
           ctx.beginPath();
-          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          ctx.arc(sx, sy, 7.0, 0, Math.PI * 2);
           ctx.fillStyle = mStyle.fill;
           ctx.fill();
-          ctx.lineWidth = 2.4 / Math.sqrt(viewZoom);
+          ctx.lineWidth = 2.2;
           ctx.strokeStyle = ringColor;
           ctx.stroke();
 
           const label = tag + ' ' + Math.round(pt.v) + ' km/h';
-          const inv = 1 / Math.sqrt(viewZoom);
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.scale(inv, inv);
           ctx.font = 'bold 11px sans-serif';
           const lw = ctx.measureText(label).width + 10;
-          const ly = tag === 'R' ? -24 : 20;
+          const ly = tag === 'R' ? sy - 22 : sy + 22;
           ctx.fillStyle = 'rgba(17,19,24,0.92)';
-          ctx.fillRect(-lw / 2, ly - 9, lw, 18);
+          ctx.fillRect(sx - lw / 2, ly - 9, lw, 18);
           ctx.strokeStyle = ringColor;
           ctx.lineWidth = 1.2;
-          ctx.strokeRect(-lw / 2, ly - 9, lw, 18);
+          ctx.strokeRect(sx - lw / 2, ly - 9, lw, 18);
           ctx.fillStyle = mStyle.text;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(label, 0, ly);
-          ctx.restore();
+          ctx.fillText(label, sx, ly);
         }}
 
         function drawFrames() {{
           const ptR = interpAtTime(D.tr, D.xr, D.yr, D.vr, D.gr, curTimeRef);
           const ptT = interpAtTime(D.tt, D.xt, D.yt, D.vt, D.gt, curTimeTgt);
 
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.fillStyle = '#1d2b1d';
-          ctx.fillRect(0, 0, W, H);
-
-          ctx.save();
-          ctx.translate(panX, panY);
-          ctx.scale(viewZoom, viewZoom);
-          ctx.drawImage(off, 0, 0, W, H);
+          drawCourseVector();
 
           if (D.showTgt) {{
             drawMarker(ptT, 'T', '#ffd54f');
           }}
           drawMarker(ptR, 'R', '#ffffff');
-          ctx.restore();
 
           slider.value = ptR.i;
           spdBadge.textContent = 'R:' + Math.round(ptR.v) + ' / T:' + Math.round(ptT.v);
         }}
 
-        // ホイール拡大縮小
         cv.addEventListener('wheel', (e) => {{
           e.preventDefault();
           const rect = cv.getBoundingClientRect();
@@ -1308,7 +1324,6 @@ def render_canvas_circuit_map(
           zoomAt(cx, cy, factor);
         }}, {{ passive: false }});
 
-        // マウスドラッグ移動
         let dragging = false, lastMX = 0, lastMY = 0;
         cv.addEventListener('mousedown', (e) => {{
           dragging = true; lastMX = e.clientX; lastMY = e.clientY;
@@ -1323,12 +1338,10 @@ def render_canvas_circuit_map(
         }});
         window.addEventListener('mouseup', () => {{ dragging = false; }});
 
-        // ダブルクリックでズームリセット
         cv.addEventListener('dblclick', () => {{
           viewZoom = 1.0; panX = 0.0; panY = 0.0; updateZoomBadge(); drawFrames();
         }});
 
-        // タッチ操作（1本指パン・2本指ピンチズーム）
         let tMode = null, lastTX = 0, lastTY = 0, lastPinchDist = 0, lastTapTs = 0;
         function pinchDist(t1, t2) {{
           return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
@@ -1372,7 +1385,6 @@ def render_canvas_circuit_map(
         }}, {{ passive: false }});
         cv.addEventListener('touchend', () => {{ tMode = null; }});
 
-        // ズームボタン
         document.getElementById('zoomIn').onclick = () => zoomAt(W / 2, H / 2, 1.35);
         document.getElementById('zoomOut').onclick = () => zoomAt(W / 2, H / 2, 1 / 1.35);
         document.getElementById('zoomReset').onclick = () => {{
@@ -1426,8 +1438,8 @@ def render_canvas_circuit_map(
           drawFrames();
         }};
 
-        window.addEventListener('resize', () => {{ buildBg(); drawFrames(); }});
-        buildBg();
+        window.addEventListener('resize', () => {{ resizeCanvas(); drawFrames(); }});
+        resizeCanvas();
         updateZoomBadge();
         drawFrames();
       </script>
@@ -1952,23 +1964,24 @@ if uploaded_logo is not None:
 else:
     logo_bytes, logo_mime = _read_first_existing(LOGO_CANDIDATES)
 
-fork_logo_bytes, fork_logo_mime = _read_first_existing(FORK_LOGO_CANDIDATES)
-if fork_logo_bytes is None:
-    fork_logo_bytes, fork_logo_mime = logo_bytes, logo_mime
+# 画面左寄せ固定ロゴ（サイドバー開閉ボタンの右隣に常時固定）
+fixed_logo_bytes, fixed_logo_mime = _read_first_existing(FIXED_LOGO_CANDIDATES)
+if fixed_logo_bytes is None:
+    fixed_logo_bytes, fixed_logo_mime = logo_bytes, logo_mime
 
-if fork_logo_bytes:
-    _b64_fork_logo = base64.b64encode(fork_logo_bytes).decode("utf-8")
-    _fork_logo_inner = f'<img src="data:image/{fork_logo_mime};base64,{_b64_fork_logo}" alt="WHISK" />'
+if fixed_logo_bytes:
+    _b64_fixed_logo = base64.b64encode(fixed_logo_bytes).decode("utf-8")
+    _fixed_logo_inner = f'<img src="data:image/{fixed_logo_mime};base64,{_b64_fixed_logo}" alt="WHISK MOTORSPORT" />'
 else:
-    _fork_logo_inner = '<span class="whisk-topbar-text">WHISK</span>'
+    _fixed_logo_inner = '<span class="whisk-topbar-text">WHISK MOTORSPORT</span>'
 
 st.markdown(
     f"""
     <style>
     .whisk-topbar-logo {{
         position: fixed;
-        top: 0.55rem;
-        right: 9.2rem;
+        top: 0.45rem;
+        left: 3.4rem;
         z-index: 1000001;
         display: flex;
         align-items: center;
@@ -1976,10 +1989,11 @@ st.markdown(
         pointer-events: none;
     }}
     .whisk-topbar-logo img {{
-        height: 1.7rem;
+        height: 1.85rem;
         width: auto;
         object-fit: contain;
         border-radius: 4px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
     }}
     .whisk-topbar-text {{
         font-size: 0.95rem;
@@ -1990,15 +2004,15 @@ st.markdown(
     }}
     @media (max-width: 768px) {{
         .whisk-topbar-logo {{
-            top: 0.55rem;
-            right: 8.8rem;
+            top: 0.48rem;
+            left: 3.0rem;
         }}
         .whisk-topbar-logo img {{
-            height: 1.4rem;
+            height: 1.5rem;
         }}
     }}
     </style>
-    <div class="whisk-topbar-logo">{_fork_logo_inner}</div>
+    <div class="whisk-topbar-logo">{_fixed_logo_inner}</div>
     """,
     unsafe_allow_html=True,
 )

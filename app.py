@@ -102,12 +102,6 @@ st.markdown(
 
 # ==============================================================================
 # コースプリセット（公式名称・全長・縁石定義）
-# ※curbs: (区間名, 開始m, 終了m, サイド "left"/"right"（進行方向基準）, 色1, 色2)
-#   - 1コーナーと2コーナーの間のアウト側（left）縁石を連続接続
-#   - シケイン1つ目（右）のイン側（right）縁石を補完・長さ調整
-#   - スプーン入口〜出口の間のアウト側（right）縁石を連続接続
-#   - ダンロップをNIPPOコーナーへ変更
-#   - デグナー1つ目の距離位置を整合
 # ==============================================================================
 TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
@@ -136,7 +130,6 @@ TRACK_PRESETS = {
             ("ホームストレート", 0, 500),
             ("西ストレート", 4180, 4750),
         ],
-        # 鈴鹿サーキット イン側・アウト側 縁石定義
         "curbs": [
             # 1コーナー〜2コーナー（右複合：アウト側も途切れず連続描画）
             ("1コーナー 進入アウト", 485, 580, "left", "#e53935", "#f5f5f5"),
@@ -239,6 +232,31 @@ TARGET_COLS = [
     "latitude", "longitude", "speed", "lateral_acc", "longitudinal_acc",
     "combined_acc", "rpm", "throttle", "coolant_temp", "afr",
 ]
+
+# 速度差カラー判定ヘルパー（速い: 緑 / 遅い: 赤 / 同等: グレー）
+def speed_diff_color(dv: float, thresh: float = 0.2) -> str:
+    if pd.isna(dv):
+        return "#aaaaaa"
+    if dv > thresh:
+        return "#38d39f"
+    if dv < -thresh:
+        return "#ff5c5c"
+    return "#d0d7de"
+
+def render_speed_hud_card(title: str, value_str: str, dv: float | None = None, sub_label: str = ""):
+    color = speed_diff_color(dv) if dv is not None else "#ffffff"
+    delta_html = f'<span style="color:{color}; font-size:12px; font-weight:600;">{dv:+.1f} km/h</span>' if (dv is not None and pd.notna(dv)) else '<span style="color:#888888; font-size:12px;">-</span>'
+    sub_html = f' <span style="font-size:10px; color:#9aa4b2;">{sub_label}</span>' if sub_label else ""
+    st.markdown(
+        f"""
+        <div style="background-color:#1a1d24; border:1px solid #30363d; border-radius:8px; padding:8px 12px;">
+          <div style="font-size:11px; color:#aaaaaa; margin-bottom:2px;">{title}{sub_html}</div>
+          <div style="font-size:18px; font-weight:bold; color:{color}; line-height:1.2; white-space:nowrap;">{value_str}</div>
+          <div style="margin-top:2px;">{delta_html}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 # ==============================================================================
 # 1. rc_loader & lap_summary: キャッシュ・列絞り込み・省メモリ読み込み
@@ -544,10 +562,6 @@ def _smooth_closed_curve(arr, window=5):
     return np.convolve(padded, k, mode="valid")
 
 def _compute_safe_callout_pos(anchor_x, anchor_y, nx_val, ny_val, cx_road, cy_road, placed_pts, min_track_clearance, min_label_dist, base_dist, max_dist, step_dist):
-    """
-    左右の法線方向からコース・縁石・既存ラベルと干渉しない
-    外側の安全な吹き出し座標 (ax, ay) を自動計算する（データ座標系）。
-    """
     centroid_x = float(np.mean(cx_road))
     centroid_y = float(np.mean(cy_road))
 
@@ -595,7 +609,6 @@ def plot_pseudo_circuit_map(
 ):
     fig = go.Figure()
 
-    # 基準ラップのGPS座標を滑らかにし、実走行ラインを中心線として法線・曲率を算出
     cx = _smooth_closed_curve(x_ref, window=5)
     cy = _smooth_closed_curve(y_ref, window=5)
     dx = np.gradient(cx)
@@ -609,7 +622,6 @@ def plot_pseudo_circuit_map(
 
     hw = track_width / 2.0
     if auto_scale_to_gps:
-        # ヘアピン・スプーンで実ラインが内側/外側にズレすぎないようシフト係数を抑制
         curb_hug_shift = np.clip(curvature / max(curv_thresh, 1e-4), -1.0, 1.0) * (hw * 0.25)
         cx_road = cx - nx * curb_hug_shift
         cy_road = cy - ny * curb_hug_shift
@@ -751,7 +763,6 @@ def plot_pseudo_circuit_map(
         hoverinfo="skip", showlegend=False,
     ))
 
-    # コース全体スケールを算出して吹き出しの非干渉パラメータを決定
     if focus_range is not None:
         base_span = max(focus_range[0][1] - focus_range[0][0], focus_range[1][1] - focus_range[1][0])
     else:
@@ -766,7 +777,7 @@ def plot_pseudo_circuit_map(
     placed_label_pts = []
     callout_xs, callout_ys = [], []
 
-    # S/F ラベル（外側吹き出し）
+    # S/F ラベル
     sf_ax, sf_ay = _compute_safe_callout_pos(
         float(cx_road[0]), float(cy_road[0]), float(nx[0]), float(ny[0]),
         cx_road, cy_road, placed_label_pts,
@@ -785,7 +796,7 @@ def plot_pseudo_circuit_map(
         bordercolor="#f5c542", borderwidth=1, borderpad=2,
     )
 
-    # ワースト区間ラベル（外側吹き出し）
+    # ワースト区間ラベル
     if worst_seg is not None:
         w_mask = (dist >= worst_seg["start_m"]) & (dist <= worst_seg["end_m"])
         if np.any(w_mask):
@@ -810,7 +821,7 @@ def plot_pseudo_circuit_map(
                 bordercolor="#ce93d8", borderwidth=1, borderpad=3,
             )
 
-    # 8) コーナーラベル（ボトム速度＋色分け＋「±X.X km/h」のデジタル差分表示）
+    # 8) コーナーラベル（速い: 緑 #38d39f / 遅い: 赤 #ff5c5c / 同等: 白グレー #d0d7de）
     if corner_defs:
         for name, d_start, d_end in corner_defs:
             mask = (dist >= d_start) & (dist <= d_end)
@@ -821,7 +832,7 @@ def plot_pseudo_circuit_map(
             v_min_ref = float(speed_ref[min_idx])
             v_min_tgt = float(np.min(speed_tgt[idxs]))
             dv = v_min_tgt - v_min_ref
-            badge_color = "#38d39f" if dv > 0.5 else ("#ff5c5c" if dv < -0.5 else "#f5c542")
+            badge_color = speed_diff_color(dv, thresh=0.2)
             label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f} ({dv:+.1f}km/h)"
 
             c_ax, c_ay = _compute_safe_callout_pos(
@@ -851,12 +862,14 @@ def plot_pseudo_circuit_map(
             )
 
     # 9) 現在位置マーカー（アニメーション対象）
+    dv_cur = float(speed_tgt[current_idx] - speed_ref[current_idx])
+    cur_color = speed_diff_color(dv_cur, thresh=0.2)
     fig.add_trace(go.Scatter(
         x=[float(x_ref[current_idx])], y=[float(y_ref[current_idx])],
         mode="markers+text",
-        marker=dict(size=13, color="#ffffff", line=dict(color="#111318", width=2)),
+        marker=dict(size=13, color="#ffffff", line=dict(color=cur_color, width=2.5)),
         text=[f"<b>{speed_ref[current_idx]:.0f} km/h</b>"],
-        textposition="top center", textfont=dict(color="#ffffff", size=13),
+        textposition="top center", textfont=dict(color=cur_color, size=13),
         hoverinfo="skip", showlegend=False,
     ))
     moving_trace_idx = len(fig.data) - 1
@@ -867,7 +880,9 @@ def plot_pseudo_circuit_map(
         go.Frame(
             data=[go.Scatter(
                 x=[float(x_ref[i])], y=[float(y_ref[i])],
-                text=[f"<b>{speed_ref[i]:.0f} km/h</b>"]
+                text=[f"<b>{speed_ref[i]:.0f} km/h</b>"],
+                textfont=dict(color=speed_diff_color(float(speed_tgt[i] - speed_ref[i]), thresh=0.2), size=13),
+                marker=dict(size=13, color="#ffffff", line=dict(color=speed_diff_color(float(speed_tgt[i] - speed_ref[i]), thresh=0.2), width=2.5)),
             )],
             traces=[moving_trace_idx],
             name=str(i),
@@ -1638,13 +1653,13 @@ if active_corners:
             st.query_params["d"] = str(jump_d)
             st.rerun()
 
-# --- 同期HUD（全項目が見切れず綺麗に収まるようサイズ・比率を最適化）---
+# --- 同期HUD（ボトム速度・現在速度もマップと同じ緑／赤／グレーに統一）---
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
     curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
 )
-delta_min = f"{c_min_tgt - c_min_ref:+.1f} km/h" if (pd.notna(c_min_ref) and pd.notna(c_min_tgt)) else None
+dv_min = float(c_min_tgt - c_min_ref) if (pd.notna(c_min_ref) and pd.notna(c_min_tgt)) else None
 state_label = "加速中" if accel_state_ref[current_idx] == 1 else ("減速中" if accel_state_ref[current_idx] == -1 else "一定")
-dv_now = f"{v_tgt_arr[current_idx] - v_ref_arr[current_idx]:+.1f} km/h"
+dv_now = float(v_tgt_arr[current_idx] - v_ref_arr[current_idx])
 
 hud_c1, hud_c2, hud_c3, hud_c4, hud_c5 = st.columns([2.0, 1.1, 1.1, 0.9, 0.9])
 with hud_c1:
@@ -1658,8 +1673,10 @@ with hud_c1:
         """,
         unsafe_allow_html=True,
     )
-hud_c2.metric("ボトム速度 (基準)", f"{c_min_ref:.0f} km/h" if pd.notna(c_min_ref) else "-", delta=delta_min)
-hud_c3.metric(f"現在速度 ({state_label})", f"{v_ref_arr[current_idx]:.1f} km/h", delta=dv_now)
+with hud_c2:
+    render_speed_hud_card("ボトム速度 (基準)", f"{c_min_ref:.0f} km/h" if pd.notna(c_min_ref) else "-", dv=dv_min)
+with hud_c3:
+    render_speed_hud_card("現在速度", f"{v_ref_arr[current_idx]:.1f} km/h", dv=dv_now, sub_label=f"({state_label})")
 hud_c4.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G" if "longitudinal_acc" in df_ref.columns else "-")
 hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "lateral_acc" in df_ref.columns else "-")
 
@@ -1756,10 +1773,13 @@ with tab2:
             st.subheader(f"📍 {c_data['corner']}（{c_data['start_m']}m 〜 {c_data['end_m']}m）")
             m1, m2, m3, m4, m5 = st.columns(5)
             m1.metric("区間タイム差", f"{c_data['time_loss_sec']:+.3f} s")
-            m2.metric("進入速度 (比)", f"{c_data['entry_tgt']} km/h", delta=f"{c_data['entry_diff']:+.1f} km/h")
-            m3.metric("ボトム速度 (比)", f"{c_data['bottom_tgt']} km/h", delta=f"{c_data['bottom_diff']:+.1f} km/h")
+            with m2:
+                render_speed_hud_card("進入速度 (比)", f"{c_data['entry_tgt']} km/h", dv=c_data["entry_diff"])
+            with m3:
+                render_speed_hud_card("ボトム速度 (比)", f"{c_data['bottom_tgt']} km/h", dv=c_data["bottom_diff"])
             m4.metric("ボトム位置ズレ", f"{c_data['bottom_pos_diff_m']:+.1f} m", help="プラスは奥（ブレーキ遅め）")
-            m5.metric("脱出速度 (比)", f"{c_data['exit_tgt']} km/h", delta=f"{c_data['exit_diff']:+.1f} km/h")
+            with m5:
+                render_speed_hud_card("脱出速度 (比)", f"{c_data['exit_tgt']} km/h", dv=c_data["exit_diff"])
 
             if st.button(f"Gemini AIアドバイスを生成（{c_data['corner']}）", key=f"gen_ai_{c_data['corner']}", type="primary"):
                 with st.spinner(f"{c_data['corner']} を解析中..."):

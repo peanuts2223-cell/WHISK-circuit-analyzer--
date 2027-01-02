@@ -452,7 +452,6 @@ def _compute_longitudinal_g_from_speed(speed_kmh: np.ndarray, elapsed_sec: np.nd
     t = np.asarray(elapsed_sec, dtype=float)
     if len(spd) < 3 or len(t) != len(spd):
         return np.zeros_like(spd, dtype=float)
-    # 平滑化してから微分し、GPS速度ノイズによる赤/緑のチラつきを抑える
     kernel = np.ones(5, dtype=float) / 5.0
     spd_smooth = np.convolve(np.pad(spd, 2, mode="edge"), kernel, mode="valid")
     dt = np.gradient(t)
@@ -475,7 +474,6 @@ def _resolve_longitudinal_g(df_lap: pd.DataFrame) -> np.ndarray:
     if np.sum(valid) < 10:
         return g_calc.astype("float32")
 
-    # 符号反転ログ検出（生Gと速度微分Gの相関が負の場合に反転補正）
     r_raw = g_raw[valid]
     r_calc = g_calc[valid]
     if np.std(r_raw) > 1e-4 and np.std(r_calc) > 1e-4:
@@ -483,7 +481,6 @@ def _resolve_longitudinal_g(df_lap: pd.DataFrame) -> np.ndarray:
         if corr < -0.25:
             g_raw = -g_raw
 
-    # 欠損・極端な外れ値は速度微分Gで補完
     outlier = (~np.isfinite(g_raw)) | (np.abs(g_raw) > 3.0)
     g_fixed = np.where(outlier, g_calc, g_raw)
     return g_fixed.astype("float32")
@@ -727,7 +724,6 @@ def prepare_comparison_data(
     df_ref = df_ref.drop_duplicates(subset=["d_norm"]).sort_values("d_norm")
     df_tgt = df_tgt.drop_duplicates(subset=["d_norm"]).sort_values("d_norm")
 
-    # 前後Gの欠損・符号反転をラップ単位で補正
     df_ref = df_ref.copy()
     df_tgt = df_tgt.copy()
     df_ref["longitudinal_acc"] = _resolve_longitudinal_g(df_ref)
@@ -1159,22 +1155,29 @@ def render_canvas_circuit_map(
         let playTgt = false;
         let lastTs = null;
 
-        function accelMarkerStyle(gVal, vDelta) {{
-          if (Math.abs(gVal) < 0.04 && Math.abs(vDelta) > 0.25) {{
-            return vDelta >= 0
-              ? {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}
-              : {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }};
+        // 前後G＋車速変化（直近・トレンド）を併用したハイブリッド加減速判定
+        function accelMarkerStyle(gVal, vDelta, vTrend) {{
+          const isDecelBySpeed = (vDelta < -0.35 && vTrend < -0.25);
+          const isAccelBySpeed = (vDelta >= -0.20 || vTrend >= 0.05);
+
+          if (gVal < -0.18 && isDecelBySpeed) {{
+            return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
           }}
-          if (gVal >= 0) {{
+          if (gVal >= -0.18 && isAccelBySpeed) {{
             return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}; // 加速: 緑
           }}
-          return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
+          if (vTrend < -0.5) {{
+            return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
+          }}
+          return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}; // 加速: 緑
         }}
 
         function interpAtTime(tArr, xArr, yArr, vArr, gArr, tVal) {{
           let i = D.startIdx;
           while (i < D.endIdx && tArr[i + 1] < tVal) i++;
           const i2 = Math.min(i + 1, D.endIdx);
+          const iPrev = Math.max(i - 4, D.startIdx);
+          const iNext = Math.min(i + 4, D.endIdx);
           const dt = Math.max(0.0001, tArr[i2] - tArr[i]);
           const f = Math.max(0, Math.min(1, (tVal - tArr[i]) / dt));
           const x = xArr[i] + (xArr[i2] - xArr[i]) * f;
@@ -1182,11 +1185,12 @@ def render_canvas_circuit_map(
           const v = vArr[i] + (vArr[i2] - vArr[i]) * f;
           const g = gArr[i] + (gArr[i2] - gArr[i]) * f;
           const dv = vArr[i2] - vArr[i];
-          return {{ i, x, y, v, g, dv }};
+          const vTrend = vArr[iNext] - vArr[iPrev];
+          return {{ i, x, y, v, g, dv, vTrend }};
         }}
 
         function drawMarker(pt, tag, ringColor) {{
-          const mStyle = accelMarkerStyle(pt.g, pt.dv);
+          const mStyle = accelMarkerStyle(pt.g, pt.dv, pt.vTrend);
           const [sx, sy] = toScreen(pt.x, pt.y);
           ctx.beginPath();
           ctx.arc(sx, sy, 7.5, 0, Math.PI * 2);

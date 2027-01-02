@@ -788,7 +788,7 @@ def get_current_corner_info(
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan, max_lon_ref, max_lat_ref, d_lon_g, d_lat_g
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ＋個別再生対応）
+# 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ＋ズーム/パン＋個別再生）
 # ==============================================================================
 def _smooth_closed_curve(arr, window=5):
     if window <= 1:
@@ -972,8 +972,24 @@ def render_canvas_circuit_map(
     <head>
       <style>
         body {{ margin: 0; padding: 0; background: #111318; font-family: -apple-system, BlinkMacSystemFont, sans-serif; overflow: hidden; }}
-        .wrap {{ display: flex; flex-direction: column; width: 100%; background: #111318; border-radius: 8px; }}
-        canvas {{ width: 100%; height: {canvas_h}px; display: block; background: #1d2b1d; border-radius: 8px 8px 0 0; }}
+        .wrap {{ display: flex; flex-direction: column; width: 100%; background: #111318; border-radius: 8px; position: relative; }}
+        .cv-box {{ position: relative; width: 100%; height: {canvas_h}px; border-radius: 8px 8px 0 0; overflow: hidden; background: #1d2b1d; }}
+        canvas {{ width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }}
+        canvas:active {{ cursor: grabbing; }}
+        .zoom-ui {{
+          position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 4px; z-index: 10;
+        }}
+        .zoom-btn {{
+          background: rgba(17, 19, 24, 0.88); color: #e6edf3; border: 1px solid #444b5a; border-radius: 6px;
+          width: 30px; height: 28px; padding: 0; font-size: 14px; font-weight: 700; cursor: pointer;
+          display: flex; align-items: center; justify-content: center;
+        }}
+        .zoom-btn:hover {{ background: rgba(48, 54, 61, 0.95); }}
+        .zoom-badge {{
+          position: absolute; bottom: 6px; right: 8px; z-index: 10;
+          background: rgba(17, 19, 24, 0.80); color: #9aa4b2; border: 1px solid #30363d;
+          border-radius: 4px; padding: 2px 6px; font-size: 10px; pointer-events: none;
+        }}
         .ctrl {{
           display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px;
           background: #111318; border-top: 1px solid #30363d;
@@ -1001,7 +1017,15 @@ def render_canvas_circuit_map(
     </head>
     <body>
       <div class="wrap">
-        <canvas id="cv"></canvas>
+        <div class="cv-box">
+          <canvas id="cv"></canvas>
+          <div class="zoom-ui">
+            <button id="zoomIn" class="zoom-btn" title="拡大">＋</button>
+            <button id="zoomOut" class="zoom-btn" title="縮小">－</button>
+            <button id="zoomReset" class="zoom-btn" title="リセット">⟲</button>
+          </div>
+          <div class="zoom-badge" id="zoomBadge">1.0x（ホイール/ピンチ拡大・ドラッグ移動）</div>
+        </div>
         <div class="ctrl">
           <button id="playRef" class="active">▶ Ref</button>
           <button id="playTgt" class="tgt-btn">▶ Tgt</button>
@@ -1019,9 +1043,39 @@ def render_canvas_circuit_map(
         const octx = off.getContext('2d');
         const slider = document.getElementById('slider');
         const spdBadge = document.getElementById('spdBadge');
+        const zoomBadge = document.getElementById('zoomBadge');
 
         let dpr = Math.min(window.devicePixelRatio || 1, 2);
         let W = 0, H = 0, scale = 1, ox = 0, oy = 0;
+
+        // ズーム・パン状態
+        let viewZoom = 1.0;
+        let panX = 0.0;
+        let panY = 0.0;
+        const MIN_ZOOM = 0.6;
+        const MAX_ZOOM = 8.0;
+
+        function clampPan() {{
+          const maxPx = W * Math.max(0.5, viewZoom * 0.85);
+          const maxPy = H * Math.max(0.5, viewZoom * 0.85);
+          panX = Math.max(-maxPx, Math.min(maxPx, panX));
+          panY = Math.max(-maxPy, Math.min(maxPy, panY));
+        }}
+
+        function updateZoomBadge() {{
+          zoomBadge.textContent = viewZoom.toFixed(1) + 'x（ホイール/ピンチ拡大・ドラッグ移動）';
+        }}
+
+        function zoomAt(cx, cy, factor) {{
+          const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewZoom * factor));
+          const ratio = newZoom / viewZoom;
+          panX = cx - (cx - panX) * ratio;
+          panY = cy - (cy - panY) * ratio;
+          viewZoom = newZoom;
+          clampPan();
+          updateZoomBadge();
+          drawFrames();
+        }}
 
         function toScreen(x, y) {{
           return [ox + (x - D.bounds[0]) * scale, oy + (D.bounds[3] - y) * scale * D.yScale];
@@ -1192,44 +1246,138 @@ def render_canvas_circuit_map(
         function drawMarker(pt, tag, ringColor) {{
           const mStyle = accelMarkerStyle(pt.g, pt.dv, pt.vTrend);
           const [sx, sy] = toScreen(pt.x, pt.y);
+          const r = 7.5 / Math.sqrt(viewZoom);
           ctx.beginPath();
-          ctx.arc(sx, sy, 7.5, 0, Math.PI * 2);
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
           ctx.fillStyle = mStyle.fill;
           ctx.fill();
-          ctx.lineWidth = 2.4;
+          ctx.lineWidth = 2.4 / Math.sqrt(viewZoom);
           ctx.strokeStyle = ringColor;
           ctx.stroke();
 
           const label = tag + ' ' + Math.round(pt.v) + ' km/h';
+          const inv = 1 / Math.sqrt(viewZoom);
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.scale(inv, inv);
           ctx.font = 'bold 11px sans-serif';
           const lw = ctx.measureText(label).width + 10;
-          const ly = tag === 'R' ? sy - 28 : sy + 18;
+          const ly = tag === 'R' ? -24 : 20;
           ctx.fillStyle = 'rgba(17,19,24,0.92)';
-          ctx.fillRect(sx - lw / 2, ly - 9, lw, 18);
+          ctx.fillRect(-lw / 2, ly - 9, lw, 18);
           ctx.strokeStyle = ringColor;
           ctx.lineWidth = 1.2;
-          ctx.strokeRect(sx - lw / 2, ly - 9, lw, 18);
+          ctx.strokeRect(-lw / 2, ly - 9, lw, 18);
           ctx.fillStyle = mStyle.text;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(label, sx, ly);
+          ctx.fillText(label, 0, ly);
+          ctx.restore();
         }}
 
         function drawFrames() {{
           const ptR = interpAtTime(D.tr, D.xr, D.yr, D.vr, D.gr, curTimeRef);
           const ptT = interpAtTime(D.tt, D.xt, D.yt, D.vt, D.gt, curTimeTgt);
 
-          ctx.clearRect(0, 0, W, H);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = '#1d2b1d';
+          ctx.fillRect(0, 0, W, H);
+
+          ctx.save();
+          ctx.translate(panX, panY);
+          ctx.scale(viewZoom, viewZoom);
           ctx.drawImage(off, 0, 0, W, H);
 
           if (D.showTgt) {{
             drawMarker(ptT, 'T', '#ffd54f');
           }}
           drawMarker(ptR, 'R', '#ffffff');
+          ctx.restore();
 
           slider.value = ptR.i;
           spdBadge.textContent = 'R:' + Math.round(ptR.v) + ' / T:' + Math.round(ptT.v);
         }}
+
+        // ホイール拡大縮小
+        cv.addEventListener('wheel', (e) => {{
+          e.preventDefault();
+          const rect = cv.getBoundingClientRect();
+          const cx = e.clientX - rect.left;
+          const cy = e.clientY - rect.top;
+          const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+          zoomAt(cx, cy, factor);
+        }}, {{ passive: false }});
+
+        // マウスドラッグ移動
+        let dragging = false, lastMX = 0, lastMY = 0;
+        cv.addEventListener('mousedown', (e) => {{
+          dragging = true; lastMX = e.clientX; lastMY = e.clientY;
+        }});
+        window.addEventListener('mousemove', (e) => {{
+          if (!dragging) return;
+          panX += e.clientX - lastMX;
+          panY += e.clientY - lastMY;
+          lastMX = e.clientX; lastMY = e.clientY;
+          clampPan();
+          drawFrames();
+        }});
+        window.addEventListener('mouseup', () => {{ dragging = false; }});
+
+        // ダブルクリックでズームリセット
+        cv.addEventListener('dblclick', () => {{
+          viewZoom = 1.0; panX = 0.0; panY = 0.0; updateZoomBadge(); drawFrames();
+        }});
+
+        // タッチ操作（1本指パン・2本指ピンチズーム）
+        let tMode = null, lastTX = 0, lastTY = 0, lastPinchDist = 0, lastTapTs = 0;
+        function pinchDist(t1, t2) {{
+          return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        }}
+        cv.addEventListener('touchstart', (e) => {{
+          if (e.touches.length === 1) {{
+            const now = Date.now();
+            if (now - lastTapTs < 280) {{
+              viewZoom = 1.0; panX = 0.0; panY = 0.0; updateZoomBadge(); drawFrames();
+              lastTapTs = 0;
+              return;
+            }}
+            lastTapTs = now;
+            tMode = 'pan';
+            lastTX = e.touches[0].clientX;
+            lastTY = e.touches[0].clientY;
+          }} else if (e.touches.length === 2) {{
+            tMode = 'pinch';
+            lastPinchDist = pinchDist(e.touches[0], e.touches[1]);
+          }}
+        }}, {{ passive: false }});
+        cv.addEventListener('touchmove', (e) => {{
+          e.preventDefault();
+          if (tMode === 'pan' && e.touches.length === 1) {{
+            panX += e.touches[0].clientX - lastTX;
+            panY += e.touches[0].clientY - lastTY;
+            lastTX = e.touches[0].clientX;
+            lastTY = e.touches[0].clientY;
+            clampPan();
+            drawFrames();
+          }} else if (tMode === 'pinch' && e.touches.length === 2) {{
+            const rect = cv.getBoundingClientRect();
+            const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+            const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+            const d = pinchDist(e.touches[0], e.touches[1]);
+            if (lastPinchDist > 5) {{
+              zoomAt(cx, cy, d / lastPinchDist);
+            }}
+            lastPinchDist = d;
+          }}
+        }}, {{ passive: false }});
+        cv.addEventListener('touchend', () => {{ tMode = null; }});
+
+        // ズームボタン
+        document.getElementById('zoomIn').onclick = () => zoomAt(W / 2, H / 2, 1.35);
+        document.getElementById('zoomOut').onclick = () => zoomAt(W / 2, H / 2, 1 / 1.35);
+        document.getElementById('zoomReset').onclick = () => {{
+          viewZoom = 1.0; panX = 0.0; panY = 0.0; updateZoomBadge(); drawFrames();
+        }};
 
         function setActiveBtn(mode) {{
           document.getElementById('playRef').classList.toggle('active', mode === 'ref');
@@ -1280,6 +1428,7 @@ def render_canvas_circuit_map(
 
         window.addEventListener('resize', () => {{ buildBg(); drawFrames(); }});
         buildBg();
+        updateZoomBadge();
         drawFrames();
       </script>
     </body>

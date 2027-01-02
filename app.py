@@ -19,48 +19,63 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル最適化
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化
 st.markdown(
     """
     <style>
     .block-container {
-        padding-top: 0.8rem;
-        padding-bottom: 1.5rem;
-        padding-left: 0.4rem;
-        padding-right: 0.4rem;
+        padding-top: 0.6rem;
+        padding-bottom: 1.0rem;
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
         max-width: 100%;
     }
-    /* コーナー移動ボタン等の文字が見切れないようにサイズ・余白を調整 */
+    /* ボタンの高さをぎゅっと詰める */
     div[data-testid="stButton"] button {
-        font-size: 0.74rem;
-        padding: 0.2rem 0.3rem;
-        min-height: 1.8rem;
-        line-height: 1.1;
+        font-size: 0.72rem;
+        padding: 0.08rem 0.25rem;
+        min-height: 1.45rem;
+        height: 1.45rem;
+        line-height: 1.0;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    /* ラップ一覧テーブルの文字を小さくコンパクトにし、10ラップ見やすく表示 */
+    /* ラップ一覧テーブルの行間を極限まで詰めて同時表示ラップ数を最大化 */
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock"] {
+        gap: 0.08rem !important;
+    }
     .lap-table-row {
-        font-size: 0.78rem;
-        line-height: 1.2;
-        padding-top: 0.15rem;
-        padding-bottom: 0.15rem;
+        font-size: 0.74rem;
+        line-height: 1.1;
+        padding: 0;
+        margin: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
     .lap-divider {
-        margin: 0.15rem 0;
+        margin: 0.05rem 0;
         border: none;
         border-top: 1px solid rgba(255, 255, 255, 0.14);
     }
+    /* コースマップの上下余白を詰めて中央配置にする */
+    div[data-testid="stPlotlyChart"] {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        margin-top: -0.4rem;
+        margin-bottom: -0.4rem;
+    }
     /* st.metric の文字が見切れないようにフォントサイズを適正化 */
     div[data-testid="stMetricValue"] {
-        font-size: 1.35rem;
+        font-size: 1.30rem;
     }
     div[data-testid="stMetricLabel"] {
-        font-size: 0.78rem;
+        font-size: 0.76rem;
     }
     div[data-testid="stMetricDelta"] {
-        font-size: 0.78rem;
+        font-size: 0.76rem;
     }
     </style>
     """,
@@ -70,7 +85,8 @@ st.markdown(
 # ==============================================================================
 # コースプリセット（公式名称・全長・縁石定義）
 # ※curbs: (区間名, 開始m, 終了m, サイド "left"/"right"（進行方向基準）, 色1, 色2)
-#   - 1コーナー・2コーナーの外側（アウト側）縁石を追加し、全長・色を全面見直し
+#   - 1コーナーと2コーナーの間のアウト側（left）縁石を連続接続
+#   - シケイン1つ目（右）のイン側（right）縁石を補完・長さ調整
 #   - ダンロップをNIPPOコーナーへ変更
 #   - デグナー1つ目の距離位置を整合
 # ==============================================================================
@@ -101,23 +117,20 @@ TRACK_PRESETS = {
             ("ホームストレート", 0, 500),
             ("西ストレート", 4180, 4750),
         ],
-        # 鈴鹿サーキット イン側・アウト側 縁石定義（1・2コーナー外側含む全面見直し版）
+        # 鈴鹿サーキット イン側・アウト側 縁石定義（1〜2コーナー間アウト＆シケイン1イン修正版）
         "curbs": [
-            # 1コーナー（右）※進入アウト・イン・出口アウト
-            ("1コーナー 進入アウト", 490, 575, "left", "#e53935", "#f5f5f5"),
-            ("1コーナー イン", 570, 740, "right", "#e53935", "#f5f5f5"),
-            ("1コーナー 出口アウト", 700, 780, "left", "#e53935", "#f5f5f5"),
-            # 2コーナー（右）※イン・出口アウト（長め）
-            ("2コーナー イン", 775, 940, "right", "#e53935", "#f5f5f5"),
-            ("2コーナー 出口アウト", 870, 1020, "left", "#e53935", "#f5f5f5"),
-            # S字（左→右→左）
-            ("S字1 進入アウト", 980, 1030, "right", "#e53935", "#f5f5f5"),
-            ("S字1 イン", 1015, 1110, "left", "#e53935", "#f5f5f5"),
-            ("S字1 出口アウト", 1090, 1150, "right", "#e53935", "#f5f5f5"),
-            ("S字2 イン", 1135, 1225, "right", "#e53935", "#f5f5f5"),
-            ("S字2 出口アウト", 1210, 1270, "left", "#e53935", "#f5f5f5"),
-            ("S字3 イン", 1255, 1360, "left", "#e53935", "#f5f5f5"),
-            ("S字3 出口アウト", 1340, 1420, "right", "#e53935", "#f5f5f5"),
+            # 1コーナー〜2コーナー（右複合：アウト側も途切れず連続描画）
+            ("1コーナー 進入アウト", 485, 580, "left", "#e53935", "#f5f5f5"),
+            ("1〜2コーナー イン連続", 560, 955, "right", "#e53935", "#f5f5f5"),
+            ("1〜2コーナー アウト連続", 640, 1005, "left", "#e53935", "#f5f5f5"),
+            # 2コーナー出口〜S字（左→右→左）接続部をGPS挙動に合わせて調整
+            ("S字1 進入アウト", 985, 1035, "right", "#e53935", "#f5f5f5"),
+            ("S字1 イン", 1010, 1115, "left", "#e53935", "#f5f5f5"),
+            ("S字1 出口アウト", 1085, 1155, "right", "#e53935", "#f5f5f5"),
+            ("S字2 イン", 1130, 1230, "right", "#e53935", "#f5f5f5"),
+            ("S字2 出口アウト", 1205, 1275, "left", "#e53935", "#f5f5f5"),
+            ("S字3 イン", 1250, 1365, "left", "#e53935", "#f5f5f5"),
+            ("S字3 出口アウト", 1335, 1425, "right", "#e53935", "#f5f5f5"),
             # 逆バンク（右）
             ("逆バンク イン", 1440, 1630, "right", "#e53935", "#f5f5f5"),
             ("逆バンク 出口アウト", 1600, 1700, "left", "#e53935", "#f5f5f5"),
@@ -147,10 +160,10 @@ TRACK_PRESETS = {
             # 130R（左）
             ("130R イン", 4810, 4970, "left", "#e53935", "#f5f5f5"),
             ("130R 出口アウト", 4940, 5110, "right", "#e53935", "#f5f5f5"),
-            # シケイン Astemo（右→左）
-            ("シケイン1 進入アウト", 5170, 5230, "left", "#e53935", "#f5f5f5"),
-            ("シケイン1 イン", 5225, 5335, "right", "#e53935", "#f5f5f5"),
-            ("シケイン2 イン", 5350, 5465, "left", "#e53935", "#f5f5f5"),
+            # シケイン Astemo（右→左）※1つ目右イン側を前後に広げて確実に描画
+            ("シケイン1 進入アウト", 5165, 5235, "left", "#e53935", "#f5f5f5"),
+            ("シケイン1 イン", 5200, 5355, "right", "#e53935", "#f5f5f5"),
+            ("シケイン2 イン", 5345, 5470, "left", "#e53935", "#f5f5f5"),
             ("シケイン 出口アウト", 5440, 5600, "right", "#e53935", "#f5f5f5"),
         ],
     },
@@ -502,7 +515,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋拡大表示＆1・2コーナー外側縁石対応マップ）
+# 3. グラフ描画コンポーネント（ミニマップ＋余白詰め中央配置＆縁石接続済みマップ）
 # ==============================================================================
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
@@ -654,7 +667,7 @@ def plot_pseudo_circuit_map(
         hoverinfo="skip", showlegend=False,
     ))
 
-    # 3) 縁石の描画（イン側・アウト側を厳密に配置）
+    # 3) 縁石の描画（イン側・アウト側を連続接続して描画）
     curb_w = max(1.8, track_width * 0.22)
     if show_curbs:
         n = len(cx)
@@ -900,6 +913,7 @@ def plot_pseudo_circuit_map(
 
     if focus_range is not None:
         x_range, y_range = focus_range
+        fig_height = 560
     else:
         extra_x = np.array(callout_xs) if callout_xs else np.array([])
         extra_y = np.array(callout_ys) if callout_ys else np.array([])
@@ -911,10 +925,15 @@ def plot_pseudo_circuit_map(
             all_y = np.concatenate([road_y, extra_y])
         x_min, x_max = float(np.nanmin(all_x)), float(np.nanmax(all_x))
         y_min, y_max = float(np.nanmin(all_y)), float(np.nanmax(all_y))
-        x_pad = max((x_max - x_min) * 0.03, 18.0)
-        y_pad = max((y_max - y_min) * 0.05, 18.0)
+        x_pad = max((x_max - x_min) * 0.02, 12.0)
+        y_pad = max((y_max - y_min) * 0.03, 12.0)
         x_range = [x_min - x_pad, x_max + x_pad]
         y_range = [y_min - y_pad, y_max + y_pad]
+        # 上下余白を詰めるためコース縦横比に応じて高さを最適化
+        span_x = max(x_range[1] - x_range[0], 1.0)
+        span_y = max(y_range[1] - y_range[0], 1.0)
+        aspect = span_y / span_x
+        fig_height = int(np.clip(aspect * 1200, 480, 680))
 
     fig.update_layout(
         template="plotly_dark",
@@ -924,19 +943,21 @@ def plot_pseudo_circuit_map(
             range=x_range,
             showgrid=False, zeroline=False, showticklabels=False,
             scaleanchor="y", scaleratio=1, constrain="domain",
+            domain=[0.0, 1.0],
         ),
         yaxis=dict(
             range=y_range,
             showgrid=False, zeroline=False, showticklabels=False,
             constrain="domain",
+            domain=[0.06, 1.0],
         ),
-        margin=dict(l=0, r=0, t=0, b=48),
-        height=880,
+        margin=dict(l=0, r=0, t=0, b=36),
+        height=fig_height,
         autosize=True,
         updatemenus=[dict(
             type="buttons", showactive=False, direction="left",
-            x=0.01, y=-0.01, bgcolor="#1f3b4d", bordercolor="#38d39f",
-            font=dict(color="white", size=12),
+            x=0.01, y=0.0, bgcolor="#1f3b4d", bordercolor="#38d39f",
+            font=dict(color="white", size=11),
             buttons=[
                 dict(label="▶ 1x再生", method="animate", args=[None, {"frame": {"duration": dur_1x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_1x_ms, "easing": "linear"}}]),
                 dict(label="▶ 2x", method="animate", args=[None, {"frame": {"duration": dur_2x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_2x_ms, "easing": "linear"}}]),
@@ -944,7 +965,7 @@ def plot_pseudo_circuit_map(
             ],
         )],
         sliders=[dict(
-            active=0, x=0.18, y=-0.01, len=0.81,
+            active=0, x=0.18, y=0.0, len=0.81,
             bgcolor="#262b36", bordercolor="#444b5a",
             font=dict(color="#aaaaaa", size=9),
             currentvalue=dict(visible=False),
@@ -1493,7 +1514,7 @@ active_curbs = [
     for c_name, d_s, d_e, side_str, col1, col2 in track_info.get("curbs", [])
 ]
 
-# --- タイトル & 10ラップ見やすく収まる区切り線付きラップ一覧テーブル ---
+# --- タイトル & 超コンパクト・行間ぎっしり10ラップ以上表示テーブル ---
 st.title(f"🏁 {selected_track}")
 st.caption("📋 セッション・ラップ一覧（ボタンで表示・比較・非表示を切替）")
 
@@ -1508,7 +1529,7 @@ st.markdown("<hr class='lap-divider'>", unsafe_allow_html=True)
 
 visible_summary = lap_summary[~lap_summary["lap_id"].isin(st.session_state.hidden_laps)]
 
-with st.container(height=420):
+with st.container(height=340):
     for _, row in visible_summary.iterrows():
         lid = row["lap_id"]
         is_ref = (lid == st.session_state.ref_id)
@@ -1547,11 +1568,10 @@ with st.container(height=420):
             st.session_state.hidden_laps.add(lid)
             st.rerun()
 
-        # 1ラップごとに区切り線を表示
         st.markdown("<hr class='lap-divider'>", unsafe_allow_html=True)
 
 mk0, mk1, mk2, mk3, mk4 = st.columns([1.2, 0.8, 0.8, 0.8, 3.0])
-mk0.markdown("**印を付ける**")
+mk0.markdown("<div class='lap-table-row'><b>印を付ける</b></div>", unsafe_allow_html=True)
 for col, tag in zip([mk1, mk2, mk3], ["OUT", "PIT", "IN"]):
     cur_mark = st.session_state.lap_marks.get(ref_id, "")
     if col.button(tag, key=f"mark_{tag}", type="primary" if cur_mark == tag else "secondary", use_container_width=True):
@@ -1600,7 +1620,7 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
         pad = max(zx_max - zx_min, zy_max - zy_min, 60.0) * 0.35
         focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
 
-# --- 擬似サーキット＋GPSデータ重ね合わせマップ（フルワイド拡大表示）---
+# --- 擬似サーキット＋GPSデータ重ね合わせマップ（余白詰め・中央配置）---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,

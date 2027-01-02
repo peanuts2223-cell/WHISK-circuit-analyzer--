@@ -250,9 +250,26 @@ def speed_diff_color(dv: float, thresh: float = 0.2) -> str:
         return "#ff5c5c"
     return "#d0d7de"
 
+# 速度差の状態テキスト判定ヘルパー
+def speed_diff_status(dv: float, thresh: float = 0.2) -> str:
+    if pd.isna(dv):
+        return "-"
+    if dv > thresh:
+        return "ターゲットが速い"
+    if dv < -thresh:
+        return "ターゲットが遅い"
+    return "リファレンスとターゲットが同じ"
+
 def render_speed_hud_card(title: str, value_str: str, dv: float | None = None, sub_label: str = ""):
     color = speed_diff_color(dv) if dv is not None else "#ffffff"
-    delta_html = f'<span style="color:{color}; font-size:12px; font-weight:600;">{dv:+.1f} km/h</span>' if (dv is not None and pd.notna(dv)) else '<span style="color:#888888; font-size:12px;">-</span>'
+    if dv is not None and pd.notna(dv):
+        status_text = speed_diff_status(dv)
+        delta_html = (
+            f'<div style="color:{color}; font-size:12px; font-weight:600;">{dv:+.1f} km/h</div>'
+            f'<div style="color:{color}; font-size:10px; opacity:0.95; white-space:nowrap;">{status_text}</div>'
+        )
+    else:
+        delta_html = '<div style="color:#888888; font-size:12px;">-</div>'
     sub_html = f' <span style="font-size:10px; color:#9aa4b2;">{sub_label}</span>' if sub_label else ""
     st.markdown(
         f"""
@@ -419,7 +436,7 @@ def build_lap_summary(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], str]:
     summary["Lap"] = summary["lap_number"]
     summary["タイム"] = summary["lap_sec"].apply(format_lap_time)
     summary["ベスト差"] = summary["lap_sec"].apply(
-        lambda x: f"+{x - best_sec:.3f}" if (pd.notna(x) and pd.notna(best_sec) and x > best_sec) else ("基準" if x == best_sec else "-")
+        lambda x: f"+{x - best_sec:.3f}" if (pd.notna(x) and pd.notna(best_sec) and x > best_sec) else ("リファレンス" if x == best_sec else "-")
     )
     summary["最高速"] = summary["max_speed"].apply(lambda x: f"{x:.0f}" if pd.notna(x) else "-")
 
@@ -749,7 +766,7 @@ def plot_pseudo_circuit_map(
                     hoverinfo="skip", showlegend=False,
                 ))
 
-    # 5) 比較ラップ（Target）のGPSライン
+    # 5) ターゲットのGPSライン
     if show_tgt_line:
         fig.add_trace(go.Scatter(
             x=x_tgt, y=y_tgt,
@@ -758,7 +775,7 @@ def plot_pseudo_circuit_map(
             hoverinfo="skip", showlegend=False,
         ))
 
-    # 6) 基準ラップ（Ref）のGPSライン
+    # 6) リファレンスのGPSライン
     fig.add_trace(go.Scatter(
         x=x_ref, y=y_ref,
         mode="lines",
@@ -835,7 +852,7 @@ def plot_pseudo_circuit_map(
                     bordercolor=border_col, borderwidth=1, borderpad=3,
                 )
 
-    # 8) コーナーラベル（速い: 緑 #38d39f / 遅い: 赤 #ff5c5c / 同等: 白グレー #d0d7de）
+    # 8) コーナーラベル（拡大時は状態テキストも表示し、速い: 緑 / 遅い: 赤 / 同じ: 白グレー）
     if corner_defs:
         for name, d_start, d_end in corner_defs:
             mask = (dist >= d_start) & (dist <= d_end)
@@ -847,7 +864,11 @@ def plot_pseudo_circuit_map(
             v_min_tgt = float(np.min(speed_tgt[idxs]))
             dv = v_min_tgt - v_min_ref
             badge_color = speed_diff_color(dv, thresh=0.2)
-            label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f} ({dv:+.1f}km/h)"
+            status_text = speed_diff_status(dv, thresh=0.2)
+            if focus_range is not None:
+                label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f} ({dv:+.1f}km/h)<br>{status_text}"
+            else:
+                label = f"<b>{name}</b><br>{v_min_ref:.0f}/{v_min_tgt:.0f} ({dv:+.1f}km/h)"
 
             c_ax, c_ay = _compute_safe_callout_pos(
                 float(x_ref[min_idx]), float(y_ref[min_idx]), float(nx[min_idx]), float(ny[min_idx]),
@@ -940,20 +961,20 @@ def plot_pseudo_circuit_map(
         aspect = (span_y / span_x) * max(0.5, float(y_scale_ratio))
         fig_height = int(np.clip(aspect * 1200, 480, 680))
 
-    # 10) マップ枠外の左側余白に基準(Ref)・比較(Tgt)の識別ラベルを常時固定表示
+    # 10) リファレンス・ターゲットの識別ラベルをマップ内側の左上に常時表示（ブラウザからはみ出ない配置）
     if ref_label or tgt_label:
         fig.add_annotation(
             xref="paper", yref="paper",
-            x=-0.015, y=0.96,
-            xanchor="right", yanchor="top",
+            x=0.01, y=0.98,
+            xanchor="left", yanchor="top",
             align="left",
             text=(
-                f"<span style='color:#38d39f;'><b>■ 基準 (Ref)</b></span><br>{ref_label}"
-                f"<br><br><span style='color:#ffd54f;'><b>┄ 比較 (Tgt)</b></span><br>{tgt_label}"
+                f"<span style='color:#38d39f;'><b>■ リファレンス</b></span><br>{ref_label}"
+                f"<br><br><span style='color:#ffd54f;'><b>┄ ターゲット</b></span><br>{tgt_label}"
             ),
             showarrow=False,
             font=dict(color="#e6edf3", size=11),
-            bgcolor="rgba(17, 19, 24, 0.94)",
+            bgcolor="rgba(17, 19, 24, 0.90)",
             bordercolor="#444b5a", borderwidth=1, borderpad=6,
         )
 
@@ -973,7 +994,7 @@ def plot_pseudo_circuit_map(
             constrain="domain",
             domain=[0.06, 1.0],
         ),
-        margin=dict(l=185, r=10, t=5, b=36),
+        margin=dict(l=10, r=10, t=5, b=36),
         height=fig_height,
         autosize=True,
         updatemenus=[dict(
@@ -998,10 +1019,10 @@ def plot_pseudo_circuit_map(
 
 def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None):
     channels = [
-        {"name": "速度 (実線:表示中 / 赤点線:比較中)", "data": channels_cfg.get("speed_kmh"), "data2": channels_cfg.get("speed_kmh_tgt"), "color": "#4fc3f7", "unit": "km/h"},
+        {"name": "速度 (実線:リファレンス / 赤点線:ターゲット)", "data": channels_cfg.get("speed_kmh"), "data2": channels_cfg.get("speed_kmh_tgt"), "color": "#4fc3f7", "unit": "km/h"},
     ]
     if delta_t is not None:
-        channels.append({"name": "Delta-T (比較 - 表示)", "data": delta_t, "data2": None, "color": "#ffd54f", "unit": "s"})
+        channels.append({"name": "Delta-T (ターゲット - リファレンス)", "data": delta_t, "data2": None, "color": "#ffd54f", "unit": "s"})
     if channels_cfg.get("rpm") is not None:
         channels.append({"name": "エンジン回転数", "data": channels_cfg["rpm"], "data2": channels_cfg.get("rpm_tgt"), "color": "#ffb74d", "unit": "rpm"})
     if channels_cfg.get("throttle") is not None:
@@ -1033,11 +1054,11 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None)
             fig.add_trace(go.Scattergl(x=dist, y=np.where(y_data < 0, y_data, 0), mode="lines", line=dict(width=0), fill="tozeroy", fillcolor="rgba(255,92,92,0.20)", showlegend=False), row=idx, col=1)
             fig.add_hline(y=0, line_width=0.7, line_color="rgba(255,255,255,0.25)", row=idx, col=1)
 
-        fig.add_trace(go.Scattergl(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name="表示中", showlegend=False), row=idx, col=1)
+        fig.add_trace(go.Scattergl(x=dist, y=y_data, mode="lines", line=dict(color=color, width=1.8), name="リファレンス", showlegend=False), row=idx, col=1)
 
         if ch.get("data2") is not None:
             y_data2 = np.asarray(ch["data2"], dtype=float)
-            fig.add_trace(go.Scattergl(x=dist, y=y_data2, mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), name="比較中", showlegend=False), row=idx, col=1)
+            fig.add_trace(go.Scattergl(x=dist, y=y_data2, mode="lines", line=dict(color="#ff5c5c", width=1.4, dash="dot"), name="ターゲット", showlegend=False), row=idx, col=1)
 
         curr_v = y_data[current_idx] if current_idx < len(y_data) else y_data[-1]
         fig.add_trace(go.Scattergl(x=[curr_d], y=[curr_v], mode="markers", marker=dict(size=7, color="white", line=dict(color=color, width=2)), showlegend=False), row=idx, col=1)
@@ -1214,10 +1235,10 @@ def compute_theoretical_best(_df, corner_defs, ref_sess, lap_ref_num):
                 '区間': name,
                 '最速ラップ': best_label,
                 '理論ベスト(秒)': round(best_t, 3),
-                '表示中(秒)': round(ref_t, 3) if pd.notna(ref_t) else '-',
+                'リファレンス(秒)': round(ref_t, 3) if pd.notna(ref_t) else '-',
                 '伸びしろ(秒)': round(diff_t, 3) if pd.notna(diff_t) else '-',
                 '最速ボトム(km/h)': round(best_min_spd, 1),
-                '表示中ボトム(km/h)': round(ref_spd, 1) if pd.notna(ref_spd) else '-',
+                'リファレンスボトム(km/h)': round(ref_spd, 1) if pd.notna(ref_spd) else '-',
             })
 
     total_gain = (ref_lap_total_sec - total_theo_best_sec) if pd.notna(ref_lap_total_sec) else np.nan
@@ -1304,14 +1325,14 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
 
     prompt = f"""
 あなたは経験豊富なレーシングチームのチーフエンジニア兼ドライビングコーチです。
-以下の走行データ比較（ターゲットラップ vs 基準ラップ）をもとに、ドライバーがピットイン後3分で理解し、次の走行枠で試せる具体的なアドバイスを出力してください。
+以下の走行データ比較（ターゲット vs リファレンス）をもとに、ドライバーがピットイン後3分で理解し、次の走行枠で試せる具体的なアドバイスを出力してください。
 - コース: {track_name}
 - 車両: {car_info}
-- 符号はすべて (ターゲット - 基準) です。
+- 符号はすべて (ターゲット - リファレンス) です。
 ※走行ライン（GPS横ズレ）に関する言及は不要です。速度・ブレーキング・立ち上がり加速のみに絞って評価してください。
 
 【最重要：ストレート区間の加速分析】
-（左がターゲット、右が基準）
+（左がターゲット、右がリファレンス）
 {straight_text}
 ※特に立ち上がり速度から最高速への伸び、所要時間、平均加速Gの差に注目し、加速で損をしていないか・シフトタイミングやアクセル全開の遅れがないかを最優先で評価してください。
 
@@ -1333,19 +1354,19 @@ def generate_theoretical_best_advice(theo_data, track_name, car_info):
     for s in theo_data["sectors"]:
         lines += (
             f"- {s['区間']}: 最速 {s['理論ベスト(秒)']}s ({s['最速ラップ']}, ボトム {s['最速ボトム(km/h)']}km/h) "
-            f"vs 表示中 {s['表示中(秒)']}s (ボトム {s['表示中ボトム(km/h)']}km/h) → 伸びしろ {s['伸びしろ(秒)']}s\n"
+            f"vs リファレンス {s['リファレンス(秒)']}s (ボトム {s['リファレンスボトム(km/h)']}km/h) → 伸びしろ {s['伸びしろ(秒)']}s\n"
         )
 
     prompt = f"""
 あなたは経験豊富なレーシングチームのチーフエンジニア兼ドライビングコーチです。
-以下は、読み込んだ全ラップの各コーナー最速をつなぎ合わせた **「理論ベスト」と現在の表示中ラップの比較データ** です。
+以下は、読み込んだ全ラップの各コーナー最速をつなぎ合わせた **「理論ベスト」とリファレンスの比較データ** です。
 合計で **約 {theo_data['total_gain_sec']:.3f} 秒** の伸びしろがあります。
 どのコーナーを優先して取り戻せば最も効率よくタイムを更新できるか、ドライバーに端的なアドバイスを出力してください。
 - コース: {track_name}
 - 車両: {car_info}
 ※走行ライン（GPS横ズレ）に関する言及は不要です。
 
-【各コーナー 理論ベスト vs 表示中ラップ】
+【各コーナー 理論ベスト vs リファレンス】
 {lines}
 """
     response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
@@ -1362,11 +1383,11 @@ def generate_corner_advice(corner_data, track_name, car_info):
     c = corner_data
     prompt = f"""
 あなたは経験豊富なレーシングチームのチーフエンジニア兼ドライビングコーチです。
-以下の **「{c['corner']}」単独の走行データ比較**（ターゲットラップ vs 基準ラップ）をもとに、
+以下の **「{c['corner']}」単独の走行データ比較**（ターゲット vs リファレンス）をもとに、
 このコーナーでタイムを削るためにドライバーが次の走行枠で試すべき具体的な操作アドバイスを3行〜5行で端的に出力してください。
 - コース: {track_name}
 - 車両: {car_info}
-- 符号はすべて (ターゲット - 基準) です。
+- 符号はすべて (ターゲット - リファレンス) です。
 ※走行ライン（GPS横ズレ）に関する言及は不要です。ブレーキング・ボトムスピード・アクセルオンのタイミングのみに絞ってください。
 
 【{c['corner']}（{c['start_m']}m 〜 {c['end_m']}m）のデータ】
@@ -1485,13 +1506,13 @@ st.session_state.sidebar_tgt = st.session_state.tgt_id
 
 st.sidebar.header("2. セッション・ラップ比較選択")
 ref_id = st.sidebar.selectbox(
-    "基準 / 表示中 (Ref)", visible_ids,
+    "リファレンス (基準ラップ)", visible_ids,
     index=visible_ids.index(st.session_state.ref_id),
     key="sidebar_ref",
     on_change=sync_ref_from_sidebar,
 )
 tgt_id = st.sidebar.selectbox(
-    "比較 (Target)", visible_ids,
+    "ターゲット (比較ラップ)", visible_ids,
     index=visible_ids.index(st.session_state.tgt_id),
     key="sidebar_tgt",
     on_change=sync_tgt_from_sidebar,
@@ -1499,7 +1520,7 @@ tgt_id = st.sidebar.selectbox(
 
 st.sidebar.header("3. 位置ズレ補正")
 corner_offset_m = st.sidebar.slider("コーナー＆縁石位置補正 (m)", -2000, 2000, 0, step=20)
-tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", -200, 200, 0, step=5)
+tgt_dist_offset = st.sidebar.slider("ターゲットの距離ズレ補正 (m)", -200, 200, 0, step=5)
 
 st.sidebar.header("4. 擬似サーキット設定")
 show_curbs = st.sidebar.checkbox("縁石を表示（イン・アウト両側）", value=True)
@@ -1536,7 +1557,7 @@ active_curbs = [
 
 # --- タイトル & 超コンパクト・行間ぎっしり10ラップ以上一括表示テーブル ---
 st.title(f"🏁 {selected_track}")
-st.caption("📋 セッション・ラップ一覧（ボタンで表示・比較・非表示を切替）")
+st.caption("📋 セッション・ラップ一覧（ボタンでリファレンス・ターゲット・非表示を切替）")
 
 hc1, hc2, hc3, hc4, hc5, hc6 = st.columns([1.8, 0.7, 1.2, 0.9, 0.8, 1.8])
 hc1.markdown("<div class='lap-table-row'><b>セッション</b></div>", unsafe_allow_html=True)
@@ -1567,7 +1588,7 @@ with st.container(height=260):
 
         b_col1, b_col2, b_col3 = c6.columns([1.1, 1.1, 0.6])
         if b_col1.button(
-            "表示中" if is_ref else "表示",
+            "リファ中" if is_ref else "リファ",
             key=f"ref_{lid}",
             type="primary" if is_ref else "secondary",
             use_container_width=True,
@@ -1576,7 +1597,7 @@ with st.container(height=260):
             st.rerun()
 
         if b_col2.button(
-            "比較中" if is_tgt else "比較",
+            "ターゲ中" if is_tgt else "ターゲ",
             key=f"tgt_{lid}",
             type="primary" if is_tgt else "secondary",
             use_container_width=True,
@@ -1639,7 +1660,7 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
         pad = max(zx_max - zx_min, zy_max - zy_min, 60.0) * 0.35
         focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
 
-# マップ左余白用の識別ラベル（ラップ名＋タイム）を作成
+# マップ識別ラベル（ラップ名＋タイム）を作成
 ref_row = lap_summary.loc[lap_summary["lap_id"] == ref_id]
 tgt_row = lap_summary.loc[lap_summary["lap_id"] == tgt_id]
 ref_time_str = ref_row["タイム"].iloc[0] if not ref_row.empty else "--:--.---"
@@ -1647,7 +1668,7 @@ tgt_time_str = tgt_row["タイム"].iloc[0] if not tgt_row.empty else "--:--.---
 ref_label_html = f"{ref_sess}<br>Lap {lap_ref_num} (<b>{ref_time_str}</b>)"
 tgt_label_html = f"{tgt_sess}<br>Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)"
 
-# --- 擬似サーキット＋GPSデータ重ね合わせマップ（左余白に基準・比較ラベル常時表示＆ロス1〜3位表示）---
+# --- 擬似サーキット＋GPSデータ重ね合わせマップ（内側左上に識別ラベル常時表示＆ロス1〜3位表示）---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
@@ -1693,7 +1714,7 @@ if active_corners:
             st.query_params["d"] = str(jump_d)
             st.rerun()
 
-# --- 同期HUD（ボトム速度・現在速度もマップと同じ緑／赤／グレーに統一）---
+# --- 同期HUD（ボトム速度・現在速度に状態テキスト＋色分けを統一表示）---
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
     curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
 )
@@ -1701,7 +1722,7 @@ dv_min = float(c_min_tgt - c_min_ref) if (pd.notna(c_min_ref) and pd.notna(c_min
 state_label = "加速中" if accel_state_ref[current_idx] == 1 else ("減速中" if accel_state_ref[current_idx] == -1 else "一定")
 dv_now = float(v_tgt_arr[current_idx] - v_ref_arr[current_idx])
 
-hud_c1, hud_c2, hud_c3, hud_c4, hud_c5 = st.columns([2.0, 1.1, 1.1, 0.9, 0.9])
+hud_c1, hud_c2, hud_c3, hud_c4, hud_c5 = st.columns([1.8, 1.3, 1.3, 0.8, 0.8])
 with hud_c1:
     st.markdown(
         f"""
@@ -1714,7 +1735,7 @@ with hud_c1:
         unsafe_allow_html=True,
     )
 with hud_c2:
-    render_speed_hud_card("ボトム速度 (基準)", f"{c_min_ref:.0f} km/h" if pd.notna(c_min_ref) else "-", dv=dv_min)
+    render_speed_hud_card("ボトム速度 (リファレンス)", f"{c_min_ref:.0f} km/h" if pd.notna(c_min_ref) else "-", dv=dv_min)
 with hud_c3:
     render_speed_hud_card("現在速度", f"{v_ref_arr[current_idx]:.1f} km/h", dv=dv_now, sub_label=f"({state_label})")
 hud_c4.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G" if "longitudinal_acc" in df_ref.columns else "-")
@@ -1773,7 +1794,7 @@ with tab2:
 
     if active_mode == "全体・ロス上位3":
         if straight_ref:
-            st.subheader("ストレート区間 加速比較（基準ラップ）")
+            st.subheader("ストレート区間 加速比較（リファレンス）")
             st.dataframe(pd.DataFrame(straight_ref), hide_index=True, use_container_width=True)
 
         if segments:
@@ -1801,10 +1822,10 @@ with tab2:
     elif active_mode == "理論ベスト":
         theo_data = compute_theoretical_best(df, active_corners, ref_sess, lap_ref_num)
         if theo_data and theo_data["sectors"]:
-            st.subheader("🏆 理論ベスト（全ラップ最速つなぎ合わせ） vs 表示中ラップ")
+            st.subheader("🏆 理論ベスト（全ラップ最速つなぎ合わせ） vs リファレンス")
 
             tb1, tb2, tb3 = st.columns(3)
-            tb1.metric("表示中ラップタイム", format_lap_time(theo_data["ref_lap_sec"]))
+            tb1.metric("リファレンスタイム", format_lap_time(theo_data["ref_lap_sec"]))
             tb2.metric(
                 "理論ベストタイム",
                 format_lap_time(theo_data["theo_best_sec"]),
@@ -1827,12 +1848,12 @@ with tab2:
             m1, m2, m3, m4, m5 = st.columns(5)
             m1.metric("区間タイム差", f"{c_data['time_loss_sec']:+.3f} s")
             with m2:
-                render_speed_hud_card("進入速度 (比)", f"{c_data['entry_tgt']} km/h", dv=c_data["entry_diff"])
+                render_speed_hud_card("進入速度 (ターゲット)", f"{c_data['entry_tgt']} km/h", dv=c_data["entry_diff"])
             with m3:
-                render_speed_hud_card("ボトム速度 (比)", f"{c_data['bottom_tgt']} km/h", dv=c_data["bottom_diff"])
+                render_speed_hud_card("ボトム速度 (ターゲット)", f"{c_data['bottom_tgt']} km/h", dv=c_data["bottom_diff"])
             m4.metric("ボトム位置ズレ", f"{c_data['bottom_pos_diff_m']:+.1f} m", help="プラスは奥（ブレーキ遅め）")
             with m5:
-                render_speed_hud_card("脱出速度 (比)", f"{c_data['exit_tgt']} km/h", dv=c_data["exit_diff"])
+                render_speed_hud_card("脱出速度 (ターゲット)", f"{c_data['exit_tgt']} km/h", dv=c_data["exit_diff"])
 
             if st.button(f"Gemini AIアドバイスを生成（{c_data['corner']}）", key=f"gen_ai_{c_data['corner']}", type="primary"):
                 with st.spinner(f"{c_data['corner']} を解析中..."):

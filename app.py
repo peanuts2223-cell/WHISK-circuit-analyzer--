@@ -197,16 +197,19 @@ st.markdown(
 )
 
 # ==============================================================================
-# ロゴ読み込みヘルパー（Fork横専用ロゴ最優先 ＋ サイドバーアップロード対応）
+# ロゴ読み込みヘルパー（新PNGロゴ最優先 ＋ サイドバーアップロード対応）
 # ==============================================================================
 FORK_LOGO_CANDIDATES = [
-    "whisk_logo_fork.jpg", "whisk_logo_fork.jpeg", "whisk_logo_fork.png",
-    "assets/whisk_logo_fork.jpg", "assets/whisk_logo_fork.png",
+    "whisk_logo_dark.jpg", "whisk_logo_dark.jpeg", "whisk_logo.jpg", "whisk_logo.jpeg",
+    "whisk_logo.png", "assets/whisk_logo.png",
+    "whisk_logo_fork.png", "whisk_logo_fork.jpg", "whisk_logo_fork.jpeg",
+    "assets/whisk_logo_fork.png", "assets/whisk_logo_fork.jpg",
 ]
 
 LOGO_CANDIDATES = [
-    "whisk_logo_3.jpg", "whisk_logo.jpg", "whisk_logo.jpeg", "whisk_logo.png",
-    "assets/whisk_logo_3.jpg", "assets/whisk_logo.jpg", "assets/whisk_logo.png",
+    "whisk_logo_dark.jpg", "whisk_logo_dark.jpeg", "whisk_logo.jpg", "whisk_logo.jpeg",
+    "whisk_logo.png", "assets/whisk_logo.png",
+    "whisk_logo_3.jpg", "assets/whisk_logo_3.jpg", "assets/whisk_logo.jpg",
 ]
 
 def _read_first_existing(candidates: list[str]) -> tuple[bytes | None, str]:
@@ -1265,32 +1268,42 @@ def find_nearest_corner_name(start_m, end_m, corner_defs):
     best_name = min(corner_defs, key=lambda c: abs((c[1] + c[2]) / 2.0 - mid_m))[0]
     return f"{best_name}付近"
 
-def extract_straight_acceleration(df_lap: pd.DataFrame, straight_defs: list) -> list[dict]:
+# 改善①：メインストレート／西ストレートの進入速度・最高速度をフォーカス vs リファレンスで比較
+def extract_straight_acceleration_comparison(
+    df_ref: pd.DataFrame, df_tgt: pd.DataFrame, straight_defs: list
+) -> list[dict]:
     if not straight_defs:
         return []
-    results = []
-    dist = df_lap["distance_traveled"].values
-    spd = df_lap["speed_kmh"].values
-    t = df_lap["elapsed_time"].values if "elapsed_time" in df_lap.columns else None
-    lon_g = df_lap["longitudinal_acc"].values if "longitudinal_acc" in df_lap.columns else None
 
-    for name, d_start, d_end in straight_defs:
+    def _seg_stats(df_lap: pd.DataFrame, d_start: float, d_end: float):
+        dist = df_lap["distance_traveled"].values
+        spd = df_lap["speed_kmh"].values
         mask = (dist >= d_start) & (dist <= d_end)
         if np.sum(mask) < 3:
-            continue
+            return None, None
         seg_spd = spd[mask]
-        entry_v = float(seg_spd[0])
-        max_v = float(np.max(seg_spd))
-        elapsed = float(t[mask][-1] - t[mask][0]) if t is not None else np.nan
-        avg_g = float(np.nanmean(lon_g[mask])) if lon_g is not None else np.nan
-        results.append({
-            "区間": name,
-            "進入速度(km/h)": round(entry_v, 1),
-            "最高速(km/h)": round(max_v, 1),
-            "所要時間(秒)": round(elapsed, 2) if pd.notna(elapsed) else "-",
-            "平均加速G": round(avg_g, 3) if pd.notna(avg_g) else "-",
+        return float(seg_spd[0]), float(np.max(seg_spd))
+
+    rows = []
+    for name, d_start, d_end in straight_defs:
+        label = "メインストレート" if name == "ホームストレート" else name
+        if label not in ("メインストレート", "西ストレート"):
+            continue
+        ref_entry, ref_max = _seg_stats(df_ref, d_start, d_end)
+        tgt_entry, tgt_max = _seg_stats(df_tgt, d_start, d_end)
+        if ref_entry is None and tgt_entry is None:
+            continue
+
+        rows.append({
+            "区間": label,
+            "リファレンス進入 (km/h)": round(ref_entry, 1) if ref_entry is not None else "-",
+            "フォーカス進入 (km/h)": round(tgt_entry, 1) if tgt_entry is not None else "-",
+            "進入差 (km/h)": f"{tgt_entry - ref_entry:+.1f}" if (ref_entry is not None and tgt_entry is not None) else "-",
+            "リファレンス最高速 (km/h)": round(ref_max, 1) if ref_max is not None else "-",
+            "フォーカス最高速 (km/h)": round(tgt_max, 1) if tgt_max is not None else "-",
+            "最高速差 (km/h)": f"{tgt_max - ref_max:+.1f}" if (ref_max is not None and tgt_max is not None) else "-",
         })
-    return results
+    return rows
 
 def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
     results = []
@@ -1328,6 +1341,47 @@ def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
             "exit_diff": round(float(v_t[-1] - v_r[-1]), 1),
         })
     return results
+
+# 改善②＆③：コーナー別タイム差ランキング（ベスト3）＋全コーナー比較一覧（±表示）
+def build_corner_loss_ranking_and_table(corner_comps: list[dict]) -> tuple[list[dict], pd.DataFrame]:
+    if not corner_comps:
+        return [], pd.DataFrame()
+
+    sorted_by_loss = sorted(
+        corner_comps,
+        key=lambda c: (c["time_loss_sec"] > 0, abs(c["time_loss_sec"]), c["time_loss_sec"]),
+        reverse=True,
+    )
+    top3 = [{**c, "rank": rank} for rank, c in enumerate(sorted_by_loss[:3], start=1)]
+
+    table_rows = []
+    for c in corner_comps:
+        diff_sec = c["time_loss_sec"]
+        if diff_sec > 0.005:
+            judge = "遅れ (+)"
+        elif diff_sec < -0.005:
+            judge = "速い (-)"
+        else:
+            judge = "同等"
+
+        table_rows.append({
+            "コーナー": c["corner"],
+            "区間 (m)": f"{c['start_m']}〜{c['end_m']}",
+            "判定": judge,
+            "タイム差 (秒)": f"{diff_sec:+.3f}",
+            "リファレンス進入": c["entry_ref"],
+            "フォーカス進入": c["entry_tgt"],
+            "進入差": f"{c['entry_diff']:+.1f}",
+            "リファレンスボトム": c["bottom_ref"],
+            "フォーカスボトム": c["bottom_tgt"],
+            "ボトム差": f"{c['bottom_diff']:+.1f}",
+            "ボトム位置ズレ (m)": f"{c['bottom_pos_diff_m']:+.1f}",
+            "リファレンス脱出": c["exit_ref"],
+            "フォーカス脱出": c["exit_tgt"],
+            "脱出差": f"{c['exit_diff']:+.1f}",
+        })
+
+    return top3, pd.DataFrame(table_rows)
 
 @st.cache_data(show_spinner=False)
 def compute_theoretical_best(_df, corner_defs, ref_sess, lap_ref_num):
@@ -1437,7 +1491,7 @@ def extract_coaching_features(grid_dist, v_ref, v_tgt, dt_arr, window_m=150, cor
         temp_diff[mask_start:mask_end] = -999.0
     return top_segments
 
-def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, car_info):
+def generate_driving_advice(segments, straight_comp, track_name, car_info):
     api_key = st.secrets.get("GEMINI_API_KEY") if "GEMINI_API_KEY" in st.secrets else os.environ.get("GEMINI_API_KEY")
     if not HAS_GENAI:
         return "エラー: `google-genai` パッケージがインストールされていません。"
@@ -1447,14 +1501,12 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     client = genai.Client(api_key=api_key)
 
     straight_text = ""
-    if straight_ref and straight_tgt:
-        for r, t in zip(straight_ref, straight_tgt):
+    if straight_comp:
+        for row in straight_comp:
             straight_text += (
-                f"- {r['区間']}: "
-                f"進入 {t['進入速度(km/h)']} vs {r['進入速度(km/h)']} km/h / "
-                f"最高速 {t['最高速(km/h)']} vs {r['最高速(km/h)']} km/h / "
-                f"所要時間 {t['所要時間(秒)']} vs {r['所要時間(秒)']} 秒 / "
-                f"平均加速G {t['平均加速G']} vs {r['平均加速G']}\n"
+                f"- {row['区間']}: "
+                f"進入 {row['フォーカス進入 (km/h)']} vs {row['リファレンス進入 (km/h)']} km/h (差 {row['進入差 (km/h)']}) / "
+                f"最高速 {row['フォーカス最高速 (km/h)']} vs {row['リファレンス最高速 (km/h)']} km/h (差 {row['最高速差 (km/h)']})\n"
             )
     else:
         straight_text = "（定義されたストレート区間なし）\n"
@@ -1462,26 +1514,24 @@ def generate_driving_advice(segments, straight_ref, straight_tgt, track_name, ca
     data_text = ""
     for s in segments:
         data_text += (
-            f"\n【ワースト{s['rank']}】{s['corner']}（距離 {s['start_m']}m 〜 {s['end_m']}m / ロス: +{s['time_loss_sec']}秒）\n"
-            f"- 進入速度差: {s['entry_speed_diff_kmh']:+.1f} km/h\n"
-            f"- ボトム速度差: {s['bottom_speed_diff_kmh']:+.1f} km/h (ボトム地点のズレ: {s['bottom_pos_diff_m']:+.1f} m ※プラスは奥)\n"
-            f"- 脱出速度差: {s['exit_speed_diff_kmh']:+.1f} km/h\n"
+            f"\n【差 第{s['rank']}位】{s['corner']}（距離 {s['start_m']}m 〜 {s['end_m']}m / タイム差: {s['time_loss_sec']:+.3f}秒）\n"
+            f"- 進入速度差: {s['entry_diff']:+.1f} km/h\n"
+            f"- ボトム速度差: {s['bottom_diff']:+.1f} km/h (ボトム地点のズレ: {s['bottom_pos_diff_m']:+.1f} m ※プラスは奥)\n"
+            f"- 脱出速度差: {s['exit_diff']:+.1f} km/h\n"
         )
 
     prompt = f"""
 あなたは経験豊富なレーシングチームのチーフエンジニア兼ドライビングコーチです。
-以下の走行データ比較（ターゲット vs リファレンス）をもとに、ドライバーがピットイン後3分で理解し、次の走行枠で試せる具体的なアドバイスを出力してください。
+以下の走行データ比較（フォーカス vs リファレンス）をもとに、ドライバーがピットイン後3分で理解し、次の走行枠で試せる具体的なアドバイスを出力してください。
 - コース: {track_name}
 - 車両: {car_info}
-- 符号はすべて (ターゲット - リファレンス) です。
+- 符号はすべて (フォーカス - リファレンス) です。
 ※走行ライン（GPS横ズレ）に関する言及は不要です。速度・ブレーキング・立ち上がり加速のみに絞って評価してください。
 
-【最重要：ストレート区間の加速分析】
-（左がターゲット、右がリファレンス）
+【ストレート区間 速度比較（フォーカス vs リファレンス）】
 {straight_text}
-※特に立ち上がり速度から最高速への伸び、所要時間、平均加速Gの差に注目し、加速で損をしていないか・シフトタイミングやアクセル全開の遅れがないかを最優先で評価してください。
 
-【タイムロスが大きいワースト区間】
+【コーナー別 タイム差が大きい上位区間】
 {data_text}
 """
     response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
@@ -1528,11 +1578,11 @@ def generate_corner_advice(corner_data, track_name, car_info):
     c = corner_data
     prompt = f"""
 あなたは経験豊富なレーシングチームのチーフエンジニア兼ドライビングコーチです。
-以下の **「{c['corner']}」単独の走行データ比較**（ターゲット vs リファレンス）をもとに、
+以下の **「{c['corner']}」単独の走行データ比較**（フォーカス vs リファレンス）をもとに、
 このコーナーでタイムを削るためにドライバーが次の走行枠で試すべき具体的な操作アドバイスを3行〜5行で端的に出力してください。
 - コース: {track_name}
 - 車両: {car_info}
-- 符号はすべて (ターゲット - リファレンス) です。
+- 符号はすべて (フォーカス - リファレンス) です。
 ※走行ライン（GPS横ズレ）に関する言及は不要です。ブレーキング・ボトムスピード・アクセルオンのタイミングのみに絞ってください。
 
 【{c['corner']}（{c['start_m']}m 〜 {c['end_m']}m）のデータ】
@@ -1569,7 +1619,7 @@ if uploaded_logo is not None:
 else:
     logo_bytes, logo_mime = _read_first_existing(LOGO_CANDIDATES)
 
-# Forkボタン横の専用ロゴ（差し替え画像優先 → サイドバー/既存ロゴへフォールバック）
+# Forkボタン横の専用ロゴ（添付ダークロゴ優先 → サイドバー/既存ロゴへフォールバック）
 fork_logo_bytes, fork_logo_mime = _read_first_existing(FORK_LOGO_CANDIDATES)
 if fork_logo_bytes is None:
     fork_logo_bytes, fork_logo_mime = logo_bytes, logo_mime
@@ -1585,19 +1635,19 @@ st.markdown(
     <style>
     .whisk-topbar-logo {{
         position: fixed;
-        top: 0.7rem;
+        top: 0.55rem;
         right: 9.2rem; /* Fork / GitHub / メニューボタンのすぐ左に配置 */
         z-index: 1000001; /* Streamlitヘッダーより前面に表示 */
         display: flex;
         align-items: center;
-        height: 2.0rem;
+        height: 2.2rem;
         pointer-events: none; /* 下のバーの操作を邪魔しない */
     }}
     .whisk-topbar-logo img {{
-        height: 1.5rem;
+        height: 1.7rem;
         width: auto;
         object-fit: contain;
-        border-radius: 3px;
+        border-radius: 4px;
     }}
     .whisk-topbar-text {{
         font-size: 0.95rem;
@@ -1608,11 +1658,11 @@ st.markdown(
     }}
     @media (max-width: 768px) {{
         .whisk-topbar-logo {{
-            top: 0.65rem;
+            top: 0.55rem;
             right: 8.8rem;
         }}
         .whisk-topbar-logo img {{
-            height: 1.3rem;
+            height: 1.4rem;
         }}
     }}
     </style>
@@ -1877,6 +1927,9 @@ dt_arr = df_tgt["elapsed_time"].values - df_ref["elapsed_time"].values
 segments = extract_coaching_features(
     grid_dist, v_ref_arr, v_tgt_arr, dt_arr, corner_defs=active_corners
 )
+corner_comps = extract_corner_comparisons(grid_dist, v_ref_arr, v_tgt_arr, dt_arr, active_corners)
+corner_top3, corner_all_df = build_corner_loss_ranking_and_table(corner_comps)
+map_worst_segs = corner_top3 if corner_top3 else segments
 
 # --- コーナージャンプによる拡大範囲＆再生距離範囲の計算 ---
 focus_range = None
@@ -1919,7 +1972,7 @@ render_canvas_circuit_map(
     grid_dist, current_idx, active_corners, curb_defs=active_curbs,
     show_tgt_line=True, show_curbs=show_curbs,
     track_width=track_width_m, curv_thresh=curv_thresh,
-    worst_segs=segments,
+    worst_segs=map_worst_segs,
     curb_color_1=curb_color_1, curb_color_2=curb_color_2,
     auto_scale_to_gps=auto_scale_to_gps,
     y_scale_ratio=y_scale_ratio,
@@ -2041,9 +2094,7 @@ with tab1:
 
 with tab2:
     straight_defs = track_info.get("straights", [])
-    straight_ref = extract_straight_acceleration(df_ref, straight_defs)
-    straight_tgt = extract_straight_acceleration(df_tgt, straight_defs)
-    corner_comps = extract_corner_comparisons(grid_dist, v_ref_arr, v_tgt_arr, dt_arr, active_corners)
+    straight_comp = extract_straight_acceleration_comparison(df_ref, df_tgt, straight_defs)
 
     mode_options = ["全体・ロス上位3", "理論ベスト"] + [c["corner"] for c in corner_comps]
     if "ai_target_mode" not in st.session_state or st.session_state.ai_target_mode not in mode_options:
@@ -2069,31 +2120,38 @@ with tab2:
     active_mode = st.session_state.ai_target_mode
 
     if active_mode == "全体・ロス上位3":
-        if straight_ref:
-            st.subheader("ストレート区間 加速比較（リファレンス）")
-            st.dataframe(pd.DataFrame(straight_ref), hide_index=True, use_container_width=True)
+        # 改善①：メインストレート／西ストレートの進入速度・最高速度比較表
+        if straight_comp:
+            st.subheader("ストレート区間 速度比較（フォーカス vs リファレンス）")
+            st.dataframe(pd.DataFrame(straight_comp), hide_index=True, use_container_width=True)
 
-        if segments:
-            st.subheader("タイムロスが大きい区間 ベスト3")
-            top_cols = st.columns(len(segments[:3]))
-            for col, seg in zip(top_cols, segments[:3]):
+        # 改善②：コーナー別タイム差が大きい上位3区間（重複なし）
+        if corner_top3:
+            st.subheader("コーナー別 タイム差が大きい区間 ベスト3（フォーカス vs リファレンス）")
+            top_cols = st.columns(len(corner_top3))
+            for col, seg in zip(top_cols, corner_top3):
                 rank = seg["rank"]
                 _, border_col, font_col, bg_col = LOSS_RANK_STYLES.get(rank, LOSS_RANK_STYLES[1])
                 col.markdown(
                     f"""
                     <div style="background-color:{bg_col}; border:1px solid {border_col}; border-radius:8px; padding:8px 12px;">
-                      <div style="font-size:11px; color:{border_col}; font-weight:bold;">ロス{rank}位</div>
+                      <div style="font-size:11px; color:{border_col}; font-weight:bold;">差 第{rank}位</div>
                       <div style="font-size:15px; color:{font_col}; font-weight:bold;">{seg['corner']}</div>
-                      <div style="font-size:12px; color:#e6edf3;">{seg['start_m']}m 〜 {seg['end_m']}m / <b>+{seg['time_loss_sec']} 秒</b></div>
+                      <div style="font-size:12px; color:#e6edf3;">{seg['start_m']}m 〜 {seg['end_m']}m / <b>{seg['time_loss_sec']:+.3f} 秒</b></div>
+                      <div style="font-size:11px; color:#cfd8dc;">ボトム: {seg['bottom_tgt']} vs {seg['bottom_ref']} km/h ({seg['bottom_diff']:+.1f})</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-            st.dataframe(pd.DataFrame(segments), hide_index=True, use_container_width=True)
+
+        # 改善③：全コーナー比較一覧（フォーカス − リファレンス / ±表示）
+        if not corner_all_df.empty:
+            st.subheader("全コーナー 比較一覧（フォーカス − リファレンス / ±表示）")
+            st.dataframe(corner_all_df, hide_index=True, use_container_width=True)
 
         if st.button("Gemini AIアドバイスを生成（全体）", key="gen_ai_all", type="primary"):
             with st.spinner("全体の走行データを解析中..."):
-                advice = generate_driving_advice(segments, straight_ref, straight_tgt, selected_track, car_info)
+                advice = generate_driving_advice(corner_top3 or segments, straight_comp, selected_track, car_info)
                 st.markdown(advice)
     elif active_mode == "理論ベスト":
         theo_data = compute_theoretical_best(df, active_corners, ref_sess, lap_ref_num)

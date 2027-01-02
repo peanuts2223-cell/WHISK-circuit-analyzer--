@@ -54,13 +54,16 @@ st.markdown(
 )
 
 # ==============================================================================
-# コースプリセット（公式名称・全長に基づくコーナー＆ストレート区間定義）
+# コースプリセット（公式名称・全長・縁石定義）
+# ※curbs: (区間名, 開始m, 終了m, サイド "in"/"out"/"left"/"right", 色1, 色2)
+#   左/右は進行方向基準。鈴鹿サーキットのイン/アウト縁石を網羅的に定義。
 # ==============================================================================
 TRACK_PRESETS = {
     "鈴鹿サーキット（フルコース）": {
         "lat0": 34.8433,
         "lon0": 136.5388,
         "default_car": "FF軽自動車 (N-ONE)",
+        "default_track_width": 13.0,
         "corners": [
             ("1-2コーナー", 520, 960),
             ("S字(1つ目)", 1000, 1120),
@@ -81,11 +84,39 @@ TRACK_PRESETS = {
             ("ホームストレート", 0, 500),
             ("西ストレート", 4180, 4750),
         ],
+        # 鈴鹿サーキットの主要縁石（イン側・アウト側）
+        "curbs": [
+            ("1コーナー イン", 580, 740, "right", "#e53935", "#f5f5f5"),
+            ("2コーナー イン", 790, 930, "right", "#e53935", "#f5f5f5"),
+            ("2コーナー 出口アウト", 910, 1000, "left", "#e53935", "#f5f5f5"),
+            ("S字1 イン", 1010, 1100, "left", "#e53935", "#f5f5f5"),
+            ("S字2 イン", 1130, 1220, "right", "#e53935", "#f5f5f5"),
+            ("S字3 イン", 1250, 1350, "left", "#e53935", "#f5f5f5"),
+            ("逆バンク イン", 1440, 1620, "right", "#e53935", "#f5f5f5"),
+            ("ダンロップ イン", 1740, 1900, "left", "#e53935", "#f5f5f5"),
+            ("ダンロップ 出口アウト", 1890, 1980, "right", "#e53935", "#f5f5f5"),
+            ("デグナー1 イン", 2040, 2140, "right", "#e53935", "#f5f5f5"),
+            ("デグナー1 出口アウト", 2130, 2240, "left", "#e53935", "#f5f5f5"),
+            ("デグナー2 イン", 2270, 2380, "right", "#e53935", "#f5f5f5"),
+            ("デグナー2 出口アウト", 2370, 2500, "left", "#e53935", "#f5f5f5"),
+            ("ヘアピン イン", 2760, 2910, "left", "#e53935", "#f5f5f5"),
+            ("ヘアピン 出口アウト", 2900, 3040, "right", "#e53935", "#f5f5f5"),
+            ("200R イン", 3180, 3400, "right", "#e53935", "#f5f5f5"),
+            ("スプーン入口 イン", 3610, 3790, "left", "#e53935", "#f5f5f5"),
+            ("スプーン出口 イン", 3890, 4050, "left", "#e53935", "#f5f5f5"),
+            ("スプーン出口 アウト", 4040, 4190, "right", "#e53935", "#f5f5f5"),
+            ("130R イン", 4820, 4960, "left", "#e53935", "#f5f5f5"),
+            ("130R 出口アウト", 4950, 5070, "right", "#e53935", "#f5f5f5"),
+            ("シケイン1 イン", 5220, 5330, "right", "#e53935", "#f5f5f5"),
+            ("シケイン2 イン", 5350, 5460, "left", "#e53935", "#f5f5f5"),
+            ("シケイン 出口アウト", 5450, 5570, "right", "#e53935", "#f5f5f5"),
+        ],
     },
     "富士スピードウェイ（レーシングコース）": {
         "lat0": 35.3725,
         "lon0": 138.9220,
         "default_car": "スポーツカー (GR86/Civic)",
+        "default_track_width": 15.0,
         "corners": [
             ("TGR(1コーナー)", 1020, 1300),
             ("コカ・コーラ", 1500, 1820),
@@ -99,11 +130,13 @@ TRACK_PRESETS = {
             ("ホームストレート", 0, 1000),
             ("100R前・300R周辺", 2760, 2850),
         ],
+        "curbs": [],
     },
     "筑波サーキット（TC2000）": {
         "lat0": 36.1927,
         "lon0": 140.0963,
         "default_car": "FF軽自動車 (N-ONE)",
+        "default_track_width": 12.0,
         "corners": [
             ("1コーナー", 260, 440),
             ("S字", 480, 660),
@@ -115,13 +148,16 @@ TRACK_PRESETS = {
         "straights": [
             ("バックストレート", 1480, 1710),
         ],
+        "curbs": [],
     },
     "その他・フリー設定": {
         "lat0": 34.8433,
         "lon0": 136.5388,
         "default_car": "スポーツカー",
+        "default_track_width": 12.0,
         "corners": [],
         "straights": [],
+        "curbs": [],
     },
 }
 
@@ -420,7 +456,7 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
 
 # ==============================================================================
-# 3. グラフ描画コンポーネント（ミニマップ＋縁石密着＆コーナーズーム擬似サーキット）
+# 3. グラフ描画コンポーネント（ミニマップ＋イン/アウト縁石完備の擬似サーキット）
 # ==============================================================================
 def plot_mini_track_map_satellite(lon_ref, lat_ref, current_idx=0):
     fig = go.Figure()
@@ -474,8 +510,8 @@ def _smooth_closed_curve(arr, window=5):
 
 def plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist,
-    current_idx=0, corner_defs=None, show_tgt_line=True, show_curbs=True,
-    track_width=10.0, curv_thresh=0.008, worst_seg=None,
+    current_idx=0, corner_defs=None, curb_defs=None, show_tgt_line=True, show_curbs=True,
+    track_width=13.0, curv_thresh=0.008, worst_seg=None,
     curb_color_1="#e53935", curb_color_2="#f5f5f5",
     auto_scale_to_gps=True, focus_range=None,
 ):
@@ -490,14 +526,13 @@ def plot_pseudo_circuit_map(
     ddy = np.gradient(dy)
     norm = np.maximum(np.hypot(dx, dy), 1e-6)
     tx, ty = dx / norm, dy / norm
-    nx, ny = -ty, tx
+    nx, ny = -ty, tx  # 進行方向に向かって左側が正の法線
     curvature = (dx * ddy - dy * ddx) / (norm ** 3)
 
     # コーナーではイン側縁石に寄って走行している前提で、中心線オフセットを曲率に応じて自動補正
-    # これにより走行ラインが縁石の近く（クリップ付近）を通るように描写
     hw = track_width / 2.0
     if auto_scale_to_gps:
-        curb_hug_shift = np.clip(curvature / max(curv_thresh, 1e-4), -1.0, 1.0) * (hw * 0.55)
+        curb_hug_shift = np.clip(curvature / max(curv_thresh, 1e-4), -1.0, 1.0) * (hw * 0.65)
         cx_road = cx - nx * curb_hug_shift
         cy_road = cy - ny * curb_hug_shift
     else:
@@ -531,41 +566,78 @@ def plot_pseudo_circuit_map(
         hoverinfo="skip", showlegend=False,
     ))
 
-    # 3) 縁石（GPSの曲率＆サイドバー指定の2色で描画）
+    # 3) 縁石の描画
+    #    プリセットに明示的な縁石定義 (curb_defs) がある場合はイン側・アウト側を厳密に描画
+    #    ない場合は曲率しきい値から自動生成
     if show_curbs:
-        curb_w = max(1.6, track_width * 0.22)
+        curb_w = max(1.8, track_width * 0.20)
         n = len(cx)
-        for side, bx, by, mask in [
-            (1, lx, ly, curvature > curv_thresh),
-            (-1, rx, ry, curvature < -curv_thresh),
-        ]:
-            idxs = np.where(mask)[0]
-            if len(idxs) == 0:
-                continue
-            c1_x, c1_y = [], []
-            c2_x, c2_y = [], []
-            for i in idxs:
-                j = (i + 1) % n
-                seg_x = [bx[i], bx[j], bx[j] + side * nx[j] * curb_w, bx[i] + side * nx[i] * curb_w, None]
-                seg_y = [by[i], by[j], by[j] + side * ny[j] * curb_w, by[i] + side * ny[i] * curb_w, None]
-                if (i // 2) % 2 == 0:
-                    c1_x.extend(seg_x)
-                    c1_y.extend(seg_y)
+        if curb_defs:
+            for c_name, d_s, d_e, side_str, col1, col2 in curb_defs:
+                mask = (dist >= d_s) & (dist <= d_e)
+                idxs = np.where(mask)[0]
+                if len(idxs) < 2:
+                    continue
+                if side_str == "left":
+                    side, bx, by = 1, lx, ly
                 else:
-                    c2_x.extend(seg_x)
-                    c2_y.extend(seg_y)
-            if c1_x:
-                fig.add_trace(go.Scatter(
-                    x=c1_x, y=c1_y, mode="lines",
-                    line=dict(color=curb_color_1, width=3.5),
-                    hoverinfo="skip", showlegend=False,
-                ))
-            if c2_x:
-                fig.add_trace(go.Scatter(
-                    x=c2_x, y=c2_y, mode="lines",
-                    line=dict(color=curb_color_2, width=3.5),
-                    hoverinfo="skip", showlegend=False,
-                ))
+                    side, bx, by = -1, rx, ry
+                c1_x, c1_y = [], []
+                c2_x, c2_y = [], []
+                for k, i in enumerate(idxs[:-1]):
+                    j = idxs[k + 1]
+                    seg_x = [bx[i], bx[j], bx[j] + side * nx[j] * curb_w, bx[i] + side * nx[i] * curb_w, None]
+                    seg_y = [by[i], by[j], by[j] + side * ny[j] * curb_w, by[i] + side * ny[i] * curb_w, None]
+                    if (k // 2) % 2 == 0:
+                        c1_x.extend(seg_x)
+                        c1_y.extend(seg_y)
+                    else:
+                        c2_x.extend(seg_x)
+                        c2_y.extend(seg_y)
+                if c1_x:
+                    fig.add_trace(go.Scatter(
+                        x=c1_x, y=c1_y, mode="lines",
+                        line=dict(color=col1, width=3.8),
+                        hoverinfo="skip", showlegend=False,
+                    ))
+                if c2_x:
+                    fig.add_trace(go.Scatter(
+                        x=c2_x, y=c2_y, mode="lines",
+                        line=dict(color=col2, width=3.8),
+                        hoverinfo="skip", showlegend=False,
+                    ))
+        else:
+            for side, bx, by, mask in [
+                (1, lx, ly, curvature > curv_thresh),
+                (-1, rx, ry, curvature < -curv_thresh),
+            ]:
+                idxs = np.where(mask)[0]
+                if len(idxs) == 0:
+                    continue
+                c1_x, c1_y = [], []
+                c2_x, c2_y = [], []
+                for i in idxs:
+                    j = (i + 1) % n
+                    seg_x = [bx[i], bx[j], bx[j] + side * nx[j] * curb_w, bx[i] + side * nx[i] * curb_w, None]
+                    seg_y = [by[i], by[j], by[j] + side * ny[j] * curb_w, by[i] + side * ny[i] * curb_w, None]
+                    if (i // 2) % 2 == 0:
+                        c1_x.extend(seg_x)
+                        c1_y.extend(seg_y)
+                    else:
+                        c2_x.extend(seg_x)
+                        c2_y.extend(seg_y)
+                if c1_x:
+                    fig.add_trace(go.Scatter(
+                        x=c1_x, y=c1_y, mode="lines",
+                        line=dict(color=curb_color_1, width=3.5),
+                        hoverinfo="skip", showlegend=False,
+                    ))
+                if c2_x:
+                    fig.add_trace(go.Scatter(
+                        x=c2_x, y=c2_y, mode="lines",
+                        line=dict(color=curb_color_2, width=3.5),
+                        hoverinfo="skip", showlegend=False,
+                    ))
 
     # 4) ワースト区間ハイライト
     if worst_seg is not None:
@@ -675,7 +747,6 @@ def plot_pseudo_circuit_map(
     trans_1x_ms = int(dur_1x_ms * 0.9)
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
-    # コーナージャンプでズーム区間が指定されている場合は該当コーナーを拡大表示
     if focus_range is not None:
         x_range, y_range = focus_range
     else:
@@ -1229,16 +1300,17 @@ tgt_id = st.sidebar.selectbox(
 )
 
 st.sidebar.header("3. 位置ズレ補正")
-corner_offset_m = st.sidebar.slider("コーナー位置補正 (m)", -2000, 2000, 0, step=20)
+corner_offset_m = st.sidebar.slider("コーナー＆縁石位置補正 (m)", -2000, 2000, 0, step=20)
 tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", -200, 200, 0, step=5)
 
 st.sidebar.header("4. 擬似サーキット設定")
-show_curbs = st.sidebar.checkbox("縁石を表示", value=True)
+show_curbs = st.sidebar.checkbox("縁石を表示（イン・アウト両側）", value=True)
 auto_scale_to_gps = st.sidebar.checkbox("GPSデータに合わせて縮尺＆縁石位置を自動調整", value=True)
-track_width_m = st.sidebar.slider("コース幅 (m)", 6.0, 25.0, 10.0, step=1.0)
-curv_thresh = st.sidebar.slider("縁石の曲率しきい値", 0.002, 0.020, 0.008, step=0.001, format="%.3f")
-curb_color_1 = st.sidebar.color_picker("縁石カラー1", value="#e53935")
-curb_color_2 = st.sidebar.color_picker("縁石カラー2", value="#f5f5f5")
+default_tw = float(track_info.get("default_track_width", 13.0))
+track_width_m = st.sidebar.slider("コース幅 (m)", 8.0, 25.0, default_tw, step=0.5)
+curv_thresh = st.sidebar.slider("縁石の曲率しきい値（未定義コース用）", 0.002, 0.020, 0.008, step=0.001, format="%.3f")
+curb_color_1 = st.sidebar.color_picker("縁石カラー1（自動生成時）", value="#e53935")
+curb_color_2 = st.sidebar.color_picker("縁石カラー2（自動生成時）", value="#f5f5f5")
 
 ref_sess, ref_lap_str = ref_id.split(" | Lap ")
 tgt_sess, tgt_lap_str = tgt_id.split(" | Lap ")
@@ -1260,6 +1332,10 @@ lat_ref = df_ref["latitude"].values
 active_corners = [
     (name, d_s + corner_offset_m, d_e + corner_offset_m)
     for name, d_s, d_e in track_info["corners"]
+]
+active_curbs = [
+    (c_name, d_s + corner_offset_m, d_e + corner_offset_m, side_str, col1, col2)
+    for c_name, d_s, d_e, side_str, col1, col2 in track_info.get("curbs", [])
 ]
 
 # --- タイトル & ボタン付きラップ一覧テーブル ---
@@ -1368,7 +1444,7 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
-    grid_dist, current_idx, active_corners,
+    grid_dist, current_idx, active_corners, curb_defs=active_curbs,
     show_tgt_line=True, show_curbs=show_curbs,
     track_width=track_width_m, curv_thresh=curv_thresh,
     worst_seg=worst_seg,

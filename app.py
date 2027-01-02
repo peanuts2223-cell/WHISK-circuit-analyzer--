@@ -363,6 +363,16 @@ def speed_diff_color(dv: float, thresh: float = 0.2) -> str:
         return "#ff5c5c"
     return "#d0d7de"
 
+# コーナーボトム比較用カラー（加速=緑・減速=赤マーカーと混同しない専用パレット）
+def corner_bottom_diff_color(dv: float, thresh: float = 0.2) -> str:
+    if pd.isna(dv):
+        return "#cbd5e1"
+    if dv > thresh:
+        return "#38bdf8"   # ターゲットが速い（+）
+    if dv < -thresh:
+        return "#fb923c"   # ターゲットが遅い（-）
+    return "#c4b5fd"       # 同等
+
 # 速度差の状態テキスト判定ヘルパー
 def speed_diff_status(dv: float, thresh: float = 0.2) -> str:
     if pd.isna(dv):
@@ -386,7 +396,7 @@ def render_speed_hud_card(title: str, value_str: str, dv: float | None = None, s
     sub_html = f' <span style="font-size:10px; color:#9aa4b2;">{sub_label}</span>' if sub_label else ""
     st.markdown(
         f"""
-        <div style="background-color:#1a1d24; border:1px solid #30363d; border-radius:8px; padding:8px 10px;">
+        <div style="background-color:#1a1d24; border:1.5px solid #38d39f; border-radius:8px; padding:8px 10px; min-height:84px; box-sizing:border-box;">
           <div style="font-size:11px; color:#aaaaaa; margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{title}{sub_html}</div>
           <div style="font-size:clamp(14px, 2.4vw, 18px); font-weight:bold; color:{color}; line-height:1.2; white-space:nowrap;">{value_str}</div>
           <div style="margin-top:2px;">{delta_html}</div>
@@ -395,12 +405,36 @@ def render_speed_hud_card(title: str, value_str: str, dv: float | None = None, s
         unsafe_allow_html=True,
     )
 
-def render_g_hud_card(title: str, value_str: str, accent_color: str = "#e6edf3"):
+def render_g_hud_card(
+    title: str,
+    value_str: str,
+    dg: float | None = None,
+    accent_color: str = "#e6edf3",
+    border_color: str = "#58a6ff",
+):
+    if dg is not None and pd.notna(dg):
+        if dg > 0.03:
+            d_col = "#38bdf8"
+            d_sub = "ターゲットが大"
+        elif dg < -0.03:
+            d_col = "#fb923c"
+            d_sub = "ターゲットが小"
+        else:
+            d_col = "#c4b5fd"
+            d_sub = "同等"
+        delta_html = (
+            f'<div style="color:{d_col}; font-size:12px; font-weight:600;">{dg:+.2f} G</div>'
+            f'<div style="color:{d_col}; font-size:10px; opacity:0.95; white-space:nowrap;">{d_sub}</div>'
+        )
+    else:
+        delta_html = '<div style="color:#888888; font-size:12px;">-</div>'
+
     st.markdown(
         f"""
-        <div style="background-color:#1a1d24; border:1.5px solid #58a6ff; border-radius:8px; padding:8px 10px; box-shadow: 0 0 0 1px rgba(88,166,255,0.18);">
+        <div style="background-color:#1a1d24; border:1.5px solid {border_color}; border-radius:8px; padding:8px 10px; min-height:84px; box-sizing:border-box; box-shadow: 0 0 0 1px rgba(88,166,255,0.18);">
           <div style="font-size:11px; color:#9ecbff; font-weight:600; margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{title}</div>
-          <div style="font-size:clamp(14px, 2.2vw, 18px); font-weight:bold; color:{accent_color}; line-height:1.25; white-space:nowrap; margin-top:4px;">{value_str}</div>
+          <div style="font-size:clamp(14px, 2.2vw, 18px); font-weight:bold; color:{accent_color}; line-height:1.2; white-space:nowrap;">{value_str}</div>
+          <div style="margin-top:2px;">{delta_html}</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -685,7 +719,10 @@ def prepare_comparison_data(
 
     return df_ref_ds, df_tgt_ds, grid_dist, v_ref_arr, v_tgt_arr, x_ref, y_ref, x_tgt, y_tgt, accel_state_ref
 
-def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs, lon_g=None, lat_g=None):
+def get_current_corner_info(
+    curr_d, dist, speed_ref, speed_tgt, corner_defs,
+    lon_g_ref=None, lat_g_ref=None, lon_g_tgt=None, lat_g_tgt=None,
+):
     for name, d_start, d_end in corner_defs:
         if d_start <= curr_d <= d_end:
             mask = (dist >= d_start) & (dist <= d_end)
@@ -695,12 +732,20 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs, lon
             min_ref = float(np.min(seg_ref)) if len(seg_ref) > 0 else np.nan
             min_tgt = float(np.min(seg_tgt)) if len(seg_tgt) > 0 else np.nan
             exit_spd = float(seg_ref[-1]) if len(seg_ref) > 0 else np.nan
-            max_lon_g = float(np.nanmax(np.abs(lon_g[mask]))) if (lon_g is not None and np.any(mask)) else np.nan
-            max_lat_g = float(np.nanmax(np.abs(lat_g[mask]))) if (lat_g is not None and np.any(mask)) else np.nan
-            return name, entry_spd, min_ref, min_tgt, exit_spd, max_lon_g, max_lat_g
-    max_lon_g = float(np.nanmax(np.abs(lon_g))) if lon_g is not None else np.nan
-    max_lat_g = float(np.nanmax(np.abs(lat_g))) if lat_g is not None else np.nan
-    return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan, max_lon_g, max_lat_g
+            max_lon_ref = float(np.nanmax(np.abs(lon_g_ref[mask]))) if (lon_g_ref is not None and np.any(mask)) else np.nan
+            max_lat_ref = float(np.nanmax(np.abs(lat_g_ref[mask]))) if (lat_g_ref is not None and np.any(mask)) else np.nan
+            max_lon_tgt = float(np.nanmax(np.abs(lon_g_tgt[mask]))) if (lon_g_tgt is not None and np.any(mask)) else np.nan
+            max_lat_tgt = float(np.nanmax(np.abs(lat_g_tgt[mask]))) if (lat_g_tgt is not None and np.any(mask)) else np.nan
+            d_lon_g = (max_lon_tgt - max_lon_ref) if (np.isfinite(max_lon_ref) and np.isfinite(max_lon_tgt)) else np.nan
+            d_lat_g = (max_lat_tgt - max_lat_ref) if (np.isfinite(max_lat_ref) and np.isfinite(max_lat_tgt)) else np.nan
+            return name, entry_spd, min_ref, min_tgt, exit_spd, max_lon_ref, max_lat_ref, d_lon_g, d_lat_g
+    max_lon_ref = float(np.nanmax(np.abs(lon_g_ref))) if lon_g_ref is not None else np.nan
+    max_lat_ref = float(np.nanmax(np.abs(lat_g_ref))) if lat_g_ref is not None else np.nan
+    max_lon_tgt = float(np.nanmax(np.abs(lon_g_tgt))) if lon_g_tgt is not None else np.nan
+    max_lat_tgt = float(np.nanmax(np.abs(lat_g_tgt))) if lat_g_tgt is not None else np.nan
+    d_lon_g = (max_lon_tgt - max_lon_ref) if (np.isfinite(max_lon_ref) and np.isfinite(max_lon_tgt)) else np.nan
+    d_lat_g = (max_lat_tgt - max_lat_ref) if (np.isfinite(max_lat_ref) and np.isfinite(max_lat_tgt)) else np.nan
+    return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan, max_lon_ref, max_lat_ref, d_lon_g, d_lat_g
 
 # ==============================================================================
 # 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ＋コース幅表示）
@@ -820,10 +865,10 @@ def render_canvas_circuit_map(
             vr = float(speed_ref[min_i])
             vt = float(np.min(speed_tgt[idxs]))
             dv = vt - vr
-            col = speed_diff_color(dv, thresh=0.2)
+            col = corner_bottom_diff_color(dv, thresh=0.2)
             corners_payload.append({
                 "name": name, "x": round(ax, 1), "y": round(ay, 1),
-                "text": f"{vr:.0f}/{vt:.0f} ({dv:+.1f})", "color": col,
+                "text": f"B {vr:.0f}/{vt:.0f} ({dv:+.1f})", "color": col,
             })
 
     loss_payload = []
@@ -1033,10 +1078,10 @@ def render_canvas_circuit_map(
             octx.beginPath(); octx.arc(sx, sy, 3.5, 0, Math.PI * 2); octx.fill();
             const txt = c.name + ' ' + c.text;
             const tw = octx.measureText(txt).width + 8;
-            octx.fillStyle = 'rgba(17,19,24,0.88)';
+            octx.fillStyle = 'rgba(17,19,24,0.90)';
             octx.fillRect(sx - tw / 2, sy - 22, tw, 15);
             octx.strokeStyle = c.color;
-            octx.lineWidth = 1;
+            octx.lineWidth = 1.2;
             octx.strokeRect(sx - tw / 2, sy - 22, tw, 15);
             octx.fillStyle = c.color;
             octx.textAlign = 'center';
@@ -1051,13 +1096,10 @@ def render_canvas_circuit_map(
         let lastTs = null;
 
         function accelMarkerStyle(gVal) {{
-          if (gVal > 0.08) {{
+          if (gVal >= 0) {{
             return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}; // 加速: 緑
           }}
-          if (gVal < -0.08) {{
-            return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
-          }}
-          return {{ fill: '#ffffff', stroke: '#111318', text: '#ffffff' }}; // 一定速: 白
+          return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
         }}
 
         function drawFrame(tVal) {{
@@ -1235,7 +1277,6 @@ def plot_multichannel_telemetry(
     max_d = float(dist[-1]) if len(dist) > 0 else 1000.0
     min_d = float(dist[0]) if len(dist) > 0 else 0.0
 
-    # コーナー選択時はその周辺へフォーカス、未選択時は1ラップ全体表示
     if focus_dist_range is not None:
         margin_m = 100.0
         x_start = max(min_d, float(focus_dist_range[0]) - margin_m)
@@ -1298,7 +1339,6 @@ def find_nearest_corner_name(start_m, end_m, corner_defs):
     best_name = min(corner_defs, key=lambda c: abs((c[1] + c[2]) / 2.0 - mid_m))[0]
     return f"{best_name}付近"
 
-# 改善①：メインストレート／西ストレートの進入速度・最高速度をフォーカス vs リファレンスで比較
 def extract_straight_acceleration_comparison(
     df_ref: pd.DataFrame, df_tgt: pd.DataFrame, straight_defs: list
 ) -> list[dict]:
@@ -1383,7 +1423,6 @@ def extract_corner_comparisons(grid_dist, v_ref, v_tgt, dt_arr, corner_defs):
         })
     return results
 
-# 改善②＆③：コーナー別タイム差ランキング（ベスト3）＋全コーナー比較一覧（±表示）
 def build_corner_loss_ranking_and_table(corner_comps: list[dict]) -> tuple[list[dict], pd.DataFrame]:
     if not corner_comps:
         return [], pd.DataFrame()
@@ -1660,7 +1699,6 @@ if uploaded_logo is not None:
 else:
     logo_bytes, logo_mime = _read_first_existing(LOGO_CANDIDATES)
 
-# Forkボタン横の専用ロゴ（添付ダークロゴ優先 → サイドバー/既存ロゴへフォールバック）
 fork_logo_bytes, fork_logo_mime = _read_first_existing(FORK_LOGO_CANDIDATES)
 if fork_logo_bytes is None:
     fork_logo_bytes, fork_logo_mime = logo_bytes, logo_mime
@@ -1677,12 +1715,12 @@ st.markdown(
     .whisk-topbar-logo {{
         position: fixed;
         top: 0.55rem;
-        right: 9.2rem; /* Fork / GitHub / メニューボタンのすぐ左に配置 */
-        z-index: 1000001; /* Streamlitヘッダーより前面に表示 */
+        right: 9.2rem;
+        z-index: 1000001;
         display: flex;
         align-items: center;
         height: 2.2rem;
-        pointer-events: none; /* 下のバーの操作を邪魔しない */
+        pointer-events: none;
     }}
     .whisk-topbar-logo img {{
         height: 1.7rem;
@@ -1881,7 +1919,6 @@ is_compact = (view_profile == "iPhone/スマホ最適化")
 
 st.caption("📋 セッション・ラップ一覧（ボタンでリファレンス・ターゲット・非表示を切替）")
 
-# 操作列を広げて「リファレンス」「ターゲット」の文字が完全に見えるように配置
 hc1, hc2, hc3, hc4, hc5, hc6 = st.columns([1.6, 0.55, 1.05, 0.85, 0.70, 2.55])
 hc1.markdown("<div class='lap-table-row'><b>セッション</b></div>", unsafe_allow_html=True)
 hc2.markdown("<div class='lap-table-row'><b>Lap</b></div>", unsafe_allow_html=True)
@@ -1990,7 +2027,6 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
         focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
         focus_dist_range = (z_start_m, z_end_m)
 
-# マップ直前の識別バー（拡大時もコース・吹き出しと一切重ならない）
 ref_row = lap_summary.loc[lap_summary["lap_id"] == ref_id]
 tgt_row = lap_summary.loc[lap_summary["lap_id"] == tgt_id]
 ref_time_str = ref_row["タイム"].iloc[0] if not ref_row.empty else "--:--.---"
@@ -2000,7 +2036,8 @@ st.markdown(
     <div class="map-lap-legend">
       <div><span style="color:#38d39f;"><b>■ リファレンス</b></span> {ref_sess} Lap {lap_ref_num} (<b>{ref_time_str}</b>)</div>
       <div><span style="color:#ffd54f;"><b>┄ ターゲット</b></span> {tgt_sess} Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)</div>
-      <div><span style="color:#4ade80;">● 加速</span> <span style="color:#f87171;">● 減速</span> <span style="color:#ffffff;">● 一定速</span></div>
+      <div><span style="color:#4ade80;">● 加速</span> <span style="color:#f87171;">● 減速</span></div>
+      <div><span style="color:#38bdf8;">□ ボトム速い(+)</span> <span style="color:#fb923c;">□ 遅い(-)</span></div>
       <div style="color:#9aa4b2;">コース幅: <b>{track_width_m:.1f} m</b></div>
     </div>
     """,
@@ -2025,7 +2062,7 @@ render_canvas_circuit_map(
     lon_g_ref=lon_g_ref,
 )
 
-# --- マップ直下のコーナーへワンタップ移動＆拡大ボタン（2行見出し＋縦長ボタン） ---
+# --- マップ直下のコーナーへワンタップ移動＆拡大ボタン ---
 if active_corners:
     st.markdown("<div class='corner-jump-wrap'>", unsafe_allow_html=True)
     j_head_col1, j_head_col2 = st.columns([4.0, 1.0])
@@ -2060,10 +2097,13 @@ if active_corners:
             st.rerun()
     st.markdown("</div>", unsafe_allow_html=True)
 
-# --- 同期HUD（現在速度パネルを削除し、ボトム速度＋最大前後G／最大横Gを枠強調） ---
+# --- 同期HUD（現在速度パネルを削除し、ボトム速度＋最大前後G／最大横Gの差分・枠線を統一） ---
 lat_g_ref = df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None
-c_name, c_entry, c_min_ref, c_min_tgt, c_exit, max_lon_g, max_lat_g = get_current_corner_info(
-    curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners, lon_g=lon_g_ref, lat_g=lat_g_ref
+lon_g_tgt = df_tgt["longitudinal_acc"].values if "longitudinal_acc" in df_tgt.columns else None
+lat_g_tgt = df_tgt["lateral_acc"].values if "lateral_acc" in df_tgt.columns else None
+c_name, c_entry, c_min_ref, c_min_tgt, c_exit, max_lon_g, max_lat_g, d_lon_g, d_lat_g = get_current_corner_info(
+    curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners,
+    lon_g_ref=lon_g_ref, lat_g_ref=lat_g_ref, lon_g_tgt=lon_g_tgt, lat_g_tgt=lat_g_tgt,
 )
 dv_min = float(c_min_tgt - c_min_ref) if (pd.notna(c_min_ref) and pd.notna(c_min_tgt)) else None
 
@@ -2071,7 +2111,7 @@ hud_c1, hud_c2, hud_c3, hud_c4 = st.columns([2.0, 1.6, 1.2, 1.2])
 with hud_c1:
     st.markdown(
         f"""
-        <div style="background-color:#1a1d24; border:1px solid #30363d; border-radius:8px; padding:8px 10px;">
+        <div style="background-color:#1a1d24; border:1.5px solid #30363d; border-radius:8px; padding:8px 10px; min-height:84px; box-sizing:border-box;">
           <div style="font-size:11px; color:#aaaaaa; margin-bottom:2px;">現在の区間</div>
           <div style="font-size:clamp(14px, 2.2vw, 17px); font-weight:bold; color:#ffffff; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{c_name}</div>
           <div style="font-size:12px; color:#38d39f; margin-top:2px;">{curr_d:.0f} m</div>
@@ -2082,9 +2122,9 @@ with hud_c1:
 with hud_c2:
     render_speed_hud_card("ボトム速度 (リファレンス)", f"{c_min_ref:.0f} km/h" if pd.notna(c_min_ref) else "-", dv=dv_min)
 with hud_c3:
-    render_g_hud_card("最大前後G", f"{max_lon_g:.2f} G" if pd.notna(max_lon_g) else "-", accent_color="#f0f6fc")
+    render_g_hud_card("最大前後G", f"{max_lon_g:.2f} G" if pd.notna(max_lon_g) else "-", dg=d_lon_g, accent_color="#f0f6fc")
 with hud_c4:
-    render_g_hud_card("最大横G", f"{max_lat_g:.2f} G" if pd.notna(max_lat_g) else "-", accent_color="#80cbc4")
+    render_g_hud_card("最大横G", f"{max_lat_g:.2f} G" if pd.notna(max_lat_g) else "-", dg=d_lat_g, accent_color="#80cbc4")
 
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 

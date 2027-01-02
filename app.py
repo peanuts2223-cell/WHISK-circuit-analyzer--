@@ -1298,7 +1298,17 @@ def render_canvas_circuit_map(
           const [sx, sy] = toScreen(pt.x, pt.y);
 
           ctx.beginPath();
-          ctx.arc(sx, sy, 7.0, 0, Math.PI * 2);
+          if (tag === 'T') {{
+            // ターゲット: 三角（▲）
+            const r = 9.0;
+            ctx.moveTo(sx, sy - r);
+            ctx.lineTo(sx + r * 0.9, sy + r * 0.72);
+            ctx.lineTo(sx - r * 0.9, sy + r * 0.72);
+            ctx.closePath();
+          }} else {{
+            // リファレンス: 丸（●）
+            ctx.arc(sx, sy, 7.0, 0, Math.PI * 2);
+          }}
           ctx.fillStyle = mStyle.fill;
           ctx.fill();
           ctx.lineWidth = 2.2;
@@ -2321,8 +2331,8 @@ tgt_time_str = tgt_row["タイム"].iloc[0] if not tgt_row.empty else "--:--.---
 st.markdown(
     f"""
     <div class="map-lap-legend">
-      <div><span style="color:#38d39f;"><b>■ リファレンス</b></span> {ref_sess} Lap {lap_ref_num} (<b>{ref_time_str}</b>)</div>
-      <div><span style="color:#ffd54f;"><b>┄ ターゲット</b></span> {tgt_sess} Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)</div>
+      <div><span style="color:#38d39f;"><b>● リファレンス</b></span> {ref_sess} Lap {lap_ref_num} (<b>{ref_time_str}</b>)</div>
+      <div><span style="color:#ffd54f;"><b>▲ ターゲット</b></span> {tgt_sess} Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)</div>
       <div><span style="color:#4ade80;">● 加速</span> <span style="color:#f87171;">● 減速</span></div>
       <div><span style="color:#38bdf8;">□ ボトム速い(+)</span> <span style="color:#fb923c;">□ 遅い(-)</span></div>
       <div style="color:#9aa4b2;">コース幅: <b>{track_width_m:.1f} m</b></div>

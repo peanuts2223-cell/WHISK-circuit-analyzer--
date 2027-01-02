@@ -1416,13 +1416,11 @@ def render_canvas_circuit_map(
           document.getElementById('playBoth').classList.toggle('active', mode === 'both');
         }}
 
-        // 拡大時に画面上の移動が速く見えないよう、ズーム倍率に応じて進行速度を補正
+        // ズーム倍率にかかわらず、常に実時間1.0x（現実の1秒＝ログの1秒）で進行
         function tick(ts) {{
           if (!playRef && !playTgt) {{ lastTs = null; return; }}
           if (lastTs !== null) {{
-            const rawElapsed = Math.min((ts - lastTs) / 1000, 0.05);
-            const zoomDamp = viewZoom > 1.0 ? (1.0 / viewZoom) : 1.0;
-            const elapsedSec = rawElapsed * zoomDamp;
+            const elapsedSec = Math.min((ts - lastTs) / 1000, 0.05);
             if (playRef) {{
               curTimeRef += elapsedSec;
               if (curTimeRef >= D.tr[D.endIdx]) curTimeRef = D.tr[D.startIdx];

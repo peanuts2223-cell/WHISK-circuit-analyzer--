@@ -781,7 +781,7 @@ def get_current_corner_info(
     max_lon_ref = float(np.nanmax(np.abs(lon_g_ref))) if lon_g_ref is not None else np.nan
     max_lat_ref = float(np.nanmax(np.abs(lat_g_ref))) if lat_g_ref is not None else np.nan
     max_lon_tgt = float(np.nanmax(np.abs(lon_g_tgt))) if lon_g_tgt is not None else np.nan
-    max_lat_tgt = float(np.nanmax(np.abs(lat_g_tgt))) if lon_g_tgt is not None else np.nan
+    max_lat_tgt = float(np.nanmax(np.abs(lat_g_tgt))) if lat_g_tgt is not None else np.nan
     d_lon_g = (max_lon_tgt - max_lon_ref) if (np.isfinite(max_lon_ref) and np.isfinite(max_lon_tgt)) else np.nan
     d_lat_g = (max_lat_tgt - max_lat_ref) if (np.isfinite(max_lat_ref) and np.isfinite(max_lat_tgt)) else np.nan
     return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan, max_lon_ref, max_lat_ref, d_lon_g, d_lat_g
@@ -988,6 +988,15 @@ def render_canvas_circuit_map(
           display: flex; align-items: center; justify-content: center;
         }}
         .zoom-btn:hover {{ background: rgba(48, 54, 61, 0.95); }}
+        /* 拡大・移動中に左上に常時フロート表示される目立つリセットボタン */
+        .floating-reset-btn {{
+          position: absolute; top: 8px; left: 8px; z-index: 15;
+          background: rgba(31, 59, 77, 0.94); color: #e0f2fe; border: 1.5px solid #38d39f;
+          border-radius: 999px; padding: 5px 12px; font-size: 11px; font-weight: 700;
+          cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.45);
+          display: none; align-items: center; gap: 4px;
+        }}
+        .floating-reset-btn.visible {{ display: inline-flex; }}
         .zoom-badge {{
           position: absolute; bottom: 6px; right: 8px; z-index: 10;
           background: rgba(17, 19, 24, 0.80); color: #9aa4b2; border: 1px solid #30363d;
@@ -1022,6 +1031,7 @@ def render_canvas_circuit_map(
       <div class="wrap">
         <div class="cv-box">
           <canvas id="cv"></canvas>
+          <button id="floatingReset" class="floating-reset-btn">⟲ 元の全体表示に戻す</button>
           <div class="zoom-ui">
             <button id="zoomIn" class="zoom-btn" title="拡大">＋</button>
             <button id="zoomOut" class="zoom-btn" title="縮小">－</button>
@@ -1030,9 +1040,9 @@ def render_canvas_circuit_map(
           <div class="zoom-badge" id="zoomBadge">1.0x（ホイール/ピンチ拡大・ドラッグ移動）</div>
         </div>
         <div class="ctrl">
-          <button id="playRef" class="active">▶ Ref</button>
-          <button id="playTgt" class="tgt-btn">▶ Tgt</button>
-          <button id="playBoth" class="both-btn">▶ 両方</button>
+          <button id="playRef" class="active">▶ Ref (1x)</button>
+          <button id="playTgt" class="tgt-btn">▶ Tgt (1x)</button>
+          <button id="playBoth" class="both-btn">▶ 両方 (1x)</button>
           <button id="pauseBtn">⏸ 停止</button>
           <input id="slider" type="range" min="{start_i}" max="{end_i}" value="{int(np.clip(current_idx, start_i, end_i))}">
           <div class="spd-badge" id="spdBadge">R:-- / T:--</div>
@@ -1045,6 +1055,7 @@ def render_canvas_circuit_map(
         const slider = document.getElementById('slider');
         const spdBadge = document.getElementById('spdBadge');
         const zoomBadge = document.getElementById('zoomBadge');
+        const floatingReset = document.getElementById('floatingReset');
 
         let dpr = Math.min(window.devicePixelRatio || 1, 2);
         let W = 0, H = 0, baseScale = 1, baseOx = 0, baseOy = 0;
@@ -1064,6 +1075,16 @@ def render_canvas_circuit_map(
 
         function updateZoomBadge() {{
           zoomBadge.textContent = viewZoom.toFixed(1) + 'x（ホイール/ピンチ拡大・ドラッグ移動）';
+          const isTransformed = (Math.abs(viewZoom - 1.0) > 0.03) || (Math.abs(panX) > 4) || (Math.abs(panY) > 4);
+          floatingReset.classList.toggle('visible', isTransformed);
+        }}
+
+        function resetView() {{
+          viewZoom = 1.0;
+          panX = 0.0;
+          panY = 0.0;
+          updateZoomBadge();
+          drawFrames();
         }}
 
         function zoomAt(cx, cy, factor) {{
@@ -1334,13 +1355,12 @@ def render_canvas_circuit_map(
           panY += e.clientY - lastMY;
           lastMX = e.clientX; lastMY = e.clientY;
           clampPan();
+          updateZoomBadge();
           drawFrames();
         }});
         window.addEventListener('mouseup', () => {{ dragging = false; }});
 
-        cv.addEventListener('dblclick', () => {{
-          viewZoom = 1.0; panX = 0.0; panY = 0.0; updateZoomBadge(); drawFrames();
-        }});
+        cv.addEventListener('dblclick', resetView);
 
         let tMode = null, lastTX = 0, lastTY = 0, lastPinchDist = 0, lastTapTs = 0;
         function pinchDist(t1, t2) {{
@@ -1350,7 +1370,7 @@ def render_canvas_circuit_map(
           if (e.touches.length === 1) {{
             const now = Date.now();
             if (now - lastTapTs < 280) {{
-              viewZoom = 1.0; panX = 0.0; panY = 0.0; updateZoomBadge(); drawFrames();
+              resetView();
               lastTapTs = 0;
               return;
             }}
@@ -1371,6 +1391,7 @@ def render_canvas_circuit_map(
             lastTX = e.touches[0].clientX;
             lastTY = e.touches[0].clientY;
             clampPan();
+            updateZoomBadge();
             drawFrames();
           }} else if (tMode === 'pinch' && e.touches.length === 2) {{
             const rect = cv.getBoundingClientRect();
@@ -1387,9 +1408,8 @@ def render_canvas_circuit_map(
 
         document.getElementById('zoomIn').onclick = () => zoomAt(W / 2, H / 2, 1.35);
         document.getElementById('zoomOut').onclick = () => zoomAt(W / 2, H / 2, 1 / 1.35);
-        document.getElementById('zoomReset').onclick = () => {{
-          viewZoom = 1.0; panX = 0.0; panY = 0.0; updateZoomBadge(); drawFrames();
-        }};
+        document.getElementById('zoomReset').onclick = resetView;
+        floatingReset.onclick = resetView;
 
         function setActiveBtn(mode) {{
           document.getElementById('playRef').classList.toggle('active', mode === 'ref');
@@ -1397,10 +1417,11 @@ def render_canvas_circuit_map(
           document.getElementById('playBoth').classList.toggle('active', mode === 'both');
         }}
 
+        // ズーム倍率にかかわらず、常に実時間1.0x（ログの1秒＝現実の1秒）で進行
         function tick(ts) {{
           if (!playRef && !playTgt) {{ lastTs = null; return; }}
           if (lastTs !== null) {{
-            const elapsedSec = (ts - lastTs) / 1000;
+            const elapsedSec = Math.min((ts - lastTs) / 1000, 0.05);
             if (playRef) {{
               curTimeRef += elapsedSec;
               if (curTimeRef >= D.tr[D.endIdx]) curTimeRef = D.tr[D.startIdx];
@@ -1964,7 +1985,7 @@ if uploaded_logo is not None:
 else:
     logo_bytes, logo_mime = _read_first_existing(LOGO_CANDIDATES)
 
-# 画面左寄せ固定ロゴ（サイドバー開閉ボタンの右隣に常時固定）
+# 画面左寄せ固定ロゴ（元画像の縦横比をそのまま維持）
 fixed_logo_bytes, fixed_logo_mime = _read_first_existing(FIXED_LOGO_CANDIDATES)
 if fixed_logo_bytes is None:
     fixed_logo_bytes, fixed_logo_mime = logo_bytes, logo_mime
@@ -1991,7 +2012,8 @@ st.markdown(
     .whisk-topbar-logo img {{
         height: 1.85rem;
         width: auto;
-        object-fit: contain;
+        max-width: none;
+        display: block;
         border-radius: 4px;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
     }}
@@ -2009,6 +2031,8 @@ st.markdown(
         }}
         .whisk-topbar-logo img {{
             height: 1.5rem;
+            width: auto;
+            max-width: none;
         }}
     }}
     </style>

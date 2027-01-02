@@ -973,7 +973,7 @@ def plot_pseudo_circuit_map(
                 bordercolor=badge_color, borderwidth=1, borderpad=3,
             )
 
-    # 9) 現在位置マーカー＆アニメーションフレーム（全体時は1周、拡大時は拡大区間内のみ再生）
+    # 9) 現在位置マーカー＆アニメーションフレーム（軽量化・滑らか再生版）
     if focus_dist_range is not None:
         f_mask = (dist >= focus_dist_range[0]) & (dist <= focus_dist_range[1])
         valid_pool = np.where(f_mask)[0]
@@ -981,37 +981,6 @@ def plot_pseudo_circuit_map(
             valid_pool = np.arange(len(x_ref))
     else:
         valid_pool = np.arange(len(x_ref))
-
-    n_frames = min(120, len(valid_pool))
-    frame_indices = valid_pool[np.linspace(0, len(valid_pool) - 1, n_frames, dtype=int)].tolist()
-
-    init_idx = current_idx if current_idx in valid_pool else frame_indices[0]
-    dv_cur = float(speed_tgt[init_idx] - speed_ref[init_idx])
-    cur_color = speed_diff_color(dv_cur, thresh=0.2)
-    fig.add_trace(go.Scatter(
-        x=[float(x_ref[init_idx])], y=[float(y_ref[init_idx])],
-        mode="markers+text",
-        marker=dict(size=13, color="#ffffff", line=dict(color=cur_color, width=2.5)),
-        text=[f"<b>{speed_ref[init_idx]:.0f} km/h</b>"],
-        textposition="top center", textfont=dict(color=cur_color, size=13),
-        hoverinfo="skip", showlegend=False,
-    ))
-    moving_trace_idx = len(fig.data) - 1
-
-    frames = [
-        go.Frame(
-            data=[go.Scatter(
-                x=[float(x_ref[i])], y=[float(y_ref[i])],
-                text=[f"<b>{speed_ref[i]:.0f} km/h</b>"],
-                textfont=dict(color=speed_diff_color(float(speed_tgt[i] - speed_ref[i]), thresh=0.2), size=13),
-                marker=dict(size=13, color="#ffffff", line=dict(color=speed_diff_color(float(speed_tgt[i] - speed_ref[i]), thresh=0.2), width=2.5)),
-            )],
-            traces=[moving_trace_idx],
-            name=str(i),
-        )
-        for i in frame_indices
-    ]
-    fig.frames = frames
 
     if elapsed_time_ref is not None and len(valid_pool) > 1:
         seg_times = elapsed_time_ref[valid_pool]
@@ -1021,10 +990,47 @@ def plot_pseudo_circuit_map(
     else:
         total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
 
-    dur_1x_ms = max(40, int((total_seg_sec * 1000.0) / max(1, len(frame_indices))))
-    dur_2x_ms = max(25, dur_1x_ms // 2)
-    trans_1x_ms = int(dur_1x_ms * 0.9)
-    trans_2x_ms = int(dur_2x_ms * 0.9)
+    # 1フレームあたりの表示間隔を固定（1x: 80ms / 拡大時: 60ms）
+    dur_1x_ms = 60 if focus_dist_range is not None else 80
+    dur_2x_ms = max(30, dur_1x_ms // 2)
+
+    target_n_frames = int(np.clip((total_seg_sec * 1000.0) / dur_1x_ms, 24, 220))
+    n_frames = min(target_n_frames, len(valid_pool))
+    frame_indices = valid_pool[np.linspace(0, len(valid_pool) - 1, n_frames, dtype=int)].tolist()
+
+    init_idx = current_idx if current_idx in valid_pool else frame_indices[0]
+    dv_cur = float(speed_tgt[init_idx] - speed_ref[init_idx])
+    cur_color = speed_diff_color(dv_cur, thresh=0.2)
+
+    fig.add_trace(go.Scatter(
+        x=[float(x_ref[init_idx])],
+        y=[float(y_ref[init_idx])],
+        mode="markers+text",
+        marker=dict(size=12, color="#ffffff", line=dict(color=cur_color, width=2.5)),
+        text=[f"{speed_ref[init_idx]:.0f} km/h"],
+        textposition="top center",
+        textfont=dict(color=cur_color, size=12),
+        hoverinfo="skip",
+        showlegend=False,
+    ))
+    moving_trace_idx = len(fig.data) - 1
+
+    # フレーム更新を最小限（座標とテキスト・色のみ）に軽量化
+    frames = [
+        go.Frame(
+            data=[{
+                "x": [float(x_ref[i])],
+                "y": [float(y_ref[i])],
+                "text": [f"{speed_ref[i]:.0f} km/h"],
+                "textfont": {"color": speed_diff_color(float(speed_tgt[i] - speed_ref[i]), thresh=0.2)},
+                "marker": {"line": {"color": speed_diff_color(float(speed_tgt[i] - speed_ref[i]), thresh=0.2)}},
+            }],
+            traces=[moving_trace_idx],
+            name=str(i),
+        )
+        for i in frame_indices
+    ]
+    fig.frames = frames
 
     if focus_range is not None:
         x_range, y_range = focus_range
@@ -1091,9 +1097,42 @@ def plot_pseudo_circuit_map(
             x=0.01, y=0.0, bgcolor="#1f3b4d", bordercolor="#38d39f",
             font=dict(color="white", size=11),
             buttons=[
-                dict(label="▶ 1x再生", method="animate", args=[frame_indices_str, {"frame": {"duration": dur_1x_ms, "redraw": False}, "fromcurrent": False, "transition": {"duration": trans_1x_ms, "easing": "linear"}}]),
-                dict(label="▶ 2x", method="animate", args=[frame_indices_str, {"frame": {"duration": dur_2x_ms, "redraw": False}, "fromcurrent": False, "transition": {"duration": trans_2x_ms, "easing": "linear"}}]),
-                dict(label="⏸ 停止", method="animate", args=[[None], {"frame": {"duration": 0, "redraw": False}, "mode": "immediate", "transition": {"duration": 0}}]),
+                dict(
+                    label="▶ 1x再生",
+                    method="animate",
+                    args=[
+                        frame_indices_str,
+                        {
+                            "frame": {"duration": dur_1x_ms, "redraw": False},
+                            "fromcurrent": True,
+                            "transition": {"duration": 0},
+                        },
+                    ],
+                ),
+                dict(
+                    label="▶ 2x",
+                    method="animate",
+                    args=[
+                        frame_indices_str,
+                        {
+                            "frame": {"duration": dur_2x_ms, "redraw": False},
+                            "fromcurrent": True,
+                            "transition": {"duration": 0},
+                        },
+                    ],
+                ),
+                dict(
+                    label="⏸ 停止",
+                    method="animate",
+                    args=[
+                        [None],
+                        {
+                            "frame": {"duration": 0, "redraw": False},
+                            "mode": "immediate",
+                            "transition": {"duration": 0},
+                        },
+                    ],
+                ),
             ],
         )],
         sliders=[dict(

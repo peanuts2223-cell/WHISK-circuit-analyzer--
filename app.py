@@ -19,7 +19,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化（10ラップ一括表示）
 st.markdown(
     """
     <style>
@@ -32,32 +32,47 @@ st.markdown(
     }
     /* ボタンの高さをぎゅっと詰める */
     div[data-testid="stButton"] button {
-        font-size: 0.72rem;
-        padding: 0.08rem 0.25rem;
-        min-height: 1.45rem;
-        height: 1.45rem;
+        font-size: 0.70rem;
+        padding: 0.02rem 0.2rem;
+        min-height: 1.25rem;
+        height: 1.25rem;
         line-height: 1.0;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    /* ラップ一覧テーブルの行間を極限まで詰めて同時表示ラップ数を最大化 */
-    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock"] {
-        gap: 0.08rem !important;
+    /* ラップ一覧テーブルの行間・要素間ギャップを極限まで詰めて10ラップ同時表示 */
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock"],
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"] {
+        gap: 0.0rem !important;
+        row-gap: 0.0rem !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stElementContainer"],
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stMarkdownContainer"] {
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stMarkdownContainer"] p {
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 1.0 !important;
     }
     .lap-table-row {
-        font-size: 0.74rem;
-        line-height: 1.1;
-        padding: 0;
+        font-size: 0.72rem;
+        line-height: 1.15;
+        padding: 1px 0;
         margin: 0;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
     .lap-divider {
-        margin: 0.05rem 0;
+        margin: 1px 0 !important;
+        padding: 0 !important;
         border: none;
-        border-top: 1px solid rgba(255, 255, 255, 0.14);
+        border-top: 1px solid rgba(255, 255, 255, 0.16);
     }
     /* コースマップの上下余白を詰めて中央配置にする */
     div[data-testid="stPlotlyChart"] {
@@ -929,7 +944,6 @@ def plot_pseudo_circuit_map(
         y_pad = max((y_max - y_min) * 0.03, 12.0)
         x_range = [x_min - x_pad, x_max + x_pad]
         y_range = [y_min - y_pad, y_max + y_pad]
-        # 上下余白を詰めるためコース縦横比に応じて高さを最適化
         span_x = max(x_range[1] - x_range[0], 1.0)
         span_y = max(y_range[1] - y_range[0], 1.0)
         aspect = span_y / span_x
@@ -1514,7 +1528,7 @@ active_curbs = [
     for c_name, d_s, d_e, side_str, col1, col2 in track_info.get("curbs", [])
 ]
 
-# --- タイトル & 超コンパクト・行間ぎっしり10ラップ以上表示テーブル ---
+# --- タイトル & 超コンパクト・行間ぎっしり10ラップ一括表示テーブル ---
 st.title(f"🏁 {selected_track}")
 st.caption("📋 セッション・ラップ一覧（ボタンで表示・比較・非表示を切替）")
 
@@ -1529,7 +1543,7 @@ st.markdown("<hr class='lap-divider'>", unsafe_allow_html=True)
 
 visible_summary = lap_summary[~lap_summary["lap_id"].isin(st.session_state.hidden_laps)]
 
-with st.container(height=340):
+with st.container(height=280):
     for _, row in visible_summary.iterrows():
         lid = row["lap_id"]
         is_ref = (lid == st.session_state.ref_id)

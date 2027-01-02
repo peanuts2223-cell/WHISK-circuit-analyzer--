@@ -379,7 +379,7 @@ def render_speed_hud_card(title: str, value_str: str, dv: float | None = None, s
     )
 
 # ==============================================================================
-# 1. rc_loader & lap_summary
+# 1. rc_loader & lap_summary: キャッシュ・列絞り込み・省メモリ読み込み
 # ==============================================================================
 def format_lap_time(sec: float) -> str:
     if pd.isna(sec) or sec <= 0:
@@ -1190,15 +1190,12 @@ def plot_multichannel_telemetry(dist, channels_cfg, current_idx=0, delta_t=None,
 
         fig.update_yaxes(title_text=ch["unit"], title_font=dict(size=9, color="#aaaaaa"), tickfont=dict(size=8, color="#aaaaaa"), showgrid=True, gridcolor="rgba(255,255,255,0.08)", row=idx, col=1)
 
+    # デフォルトは1ラップ全体（スタート〜ゴール）を表示
     max_d = float(dist[-1]) if len(dist) > 0 else 1000.0
-    view_span = min(750.0 if compact_layout else 1200.0, max_d)
-    x_start = max(0.0, float(curr_d) - view_span * 0.5)
-    x_end = min(max_d, x_start + view_span)
-    if x_end - x_start < view_span:
-        x_start = max(0.0, x_end - view_span)
+    min_d = float(dist[0]) if len(dist) > 0 else 0.0
 
     last_row = len(channels)
-    fig.update_xaxes(range=[x_start, x_end], row=last_row, col=1)
+    fig.update_xaxes(range=[min_d, max_d], row=last_row, col=1)
     fig.update_xaxes(
         title_text="距離 (m)",
         row=last_row, col=1,

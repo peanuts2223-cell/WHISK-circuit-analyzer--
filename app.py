@@ -233,6 +233,13 @@ TARGET_COLS = [
     "combined_acc", "rpm", "throttle", "coolant_temp", "afr",
 ]
 
+# ロス1〜3位の配色定義（ハイライト線, 吹き出し枠・矢印, 文字, 背景）
+LOSS_RANK_STYLES = {
+    1: ("rgba(186, 104, 200, 0.78)", "#ce93d8", "#f3e5f5", "rgba(42, 22, 50, 0.92)"),
+    2: ("rgba(255, 183, 77, 0.75)",  "#ffb74d", "#fff3e0", "rgba(50, 35, 15, 0.92)"),
+    3: ("rgba(79, 195, 247, 0.72)",  "#4fc3f7", "#e1f5fe", "rgba(15, 36, 48, 0.92)"),
+}
+
 # 速度差カラー判定ヘルパー（速い: 緑 / 遅い: 赤 / 同等: グレー）
 def speed_diff_color(dv: float, thresh: float = 0.2) -> str:
     if pd.isna(dv):
@@ -603,9 +610,10 @@ def _compute_safe_callout_pos(anchor_x, anchor_y, nx_val, ny_val, cx_road, cy_ro
 def plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, speed_ref, speed_tgt, elapsed_time_ref, dist,
     current_idx=0, corner_defs=None, curb_defs=None, show_tgt_line=True, show_curbs=True,
-    track_width=12.0, curv_thresh=0.008, worst_seg=None,
+    track_width=12.0, curv_thresh=0.008, worst_segs=None,
     curb_color_1="#e53935", curb_color_2="#f5f5f5",
     auto_scale_to_gps=True, y_scale_ratio=1.0, focus_range=None,
+    ref_label="", tgt_label="",
 ):
     fig = go.Figure()
 
@@ -727,16 +735,19 @@ def plot_pseudo_circuit_map(
                         hoverinfo="skip", showlegend=False,
                     ))
 
-    # 4) ワースト区間ハイライト
-    if worst_seg is not None:
-        w_mask = (dist >= worst_seg["start_m"]) & (dist <= worst_seg["end_m"])
-        if np.any(w_mask):
-            fig.add_trace(go.Scatter(
-                x=x_ref[w_mask], y=y_ref[w_mask],
-                mode="lines",
-                line=dict(color="rgba(186, 104, 200, 0.75)", width=7),
-                hoverinfo="skip", showlegend=False,
-            ))
+    # 4) ロス1〜3位（ワースト上位3区間）ハイライト
+    if worst_segs:
+        for seg in reversed(worst_segs[:3]):
+            rank = seg.get("rank", 1)
+            line_col, _, _, _ = LOSS_RANK_STYLES.get(rank, LOSS_RANK_STYLES[1])
+            w_mask = (dist >= seg["start_m"]) & (dist <= seg["end_m"])
+            if np.any(w_mask):
+                fig.add_trace(go.Scatter(
+                    x=x_ref[w_mask], y=y_ref[w_mask],
+                    mode="lines",
+                    line=dict(color=line_col, width=7 if rank == 1 else 6),
+                    hoverinfo="skip", showlegend=False,
+                ))
 
     # 5) 比較ラップ（Target）のGPSライン
     if show_tgt_line:
@@ -796,30 +807,33 @@ def plot_pseudo_circuit_map(
         bordercolor="#f5c542", borderwidth=1, borderpad=2,
     )
 
-    # ワースト区間ラベル
-    if worst_seg is not None:
-        w_mask = (dist >= worst_seg["start_m"]) & (dist <= worst_seg["end_m"])
-        if np.any(w_mask):
-            w_idxs = np.where(w_mask)[0]
-            mid_i = int(w_idxs[len(w_idxs) // 2])
-            w_ax, w_ay = _compute_safe_callout_pos(
-                float(x_ref[mid_i]), float(y_ref[mid_i]), float(nx[mid_i]), float(ny[mid_i]),
-                cx_road, cy_road, placed_label_pts,
-                min_track_clearance, min_label_dist, base_dist * 1.2, max_dist, step_dist
-            )
-            placed_label_pts.append((w_ax, w_ay))
-            callout_xs.append(w_ax)
-            callout_ys.append(w_ay)
-            fig.add_annotation(
-                x=float(x_ref[mid_i]), y=float(y_ref[mid_i]),
-                ax=w_ax, ay=w_ay, axref="x", ayref="y",
-                text=f"<b>ロス1位 (+{worst_seg['time_loss_sec']}s)</b>",
-                showarrow=True, arrowhead=2, arrowsize=0.9, arrowwidth=1.5,
-                arrowcolor="#ce93d8",
-                font=dict(color="#f3e5f5", size=11),
-                bgcolor="rgba(42, 22, 50, 0.92)",
-                bordercolor="#ce93d8", borderwidth=1, borderpad=3,
-            )
+    # ロス1〜3位（ワースト上位3区間）ラベル
+    if worst_segs:
+        for seg in worst_segs[:3]:
+            rank = seg.get("rank", 1)
+            _, border_col, font_col, bg_col = LOSS_RANK_STYLES.get(rank, LOSS_RANK_STYLES[1])
+            w_mask = (dist >= seg["start_m"]) & (dist <= seg["end_m"])
+            if np.any(w_mask):
+                w_idxs = np.where(w_mask)[0]
+                mid_i = int(w_idxs[len(w_idxs) // 2])
+                w_ax, w_ay = _compute_safe_callout_pos(
+                    float(x_ref[mid_i]), float(y_ref[mid_i]), float(nx[mid_i]), float(ny[mid_i]),
+                    cx_road, cy_road, placed_label_pts,
+                    min_track_clearance, min_label_dist, base_dist * (1.2 + 0.1 * (rank - 1)), max_dist, step_dist
+                )
+                placed_label_pts.append((w_ax, w_ay))
+                callout_xs.append(w_ax)
+                callout_ys.append(w_ay)
+                fig.add_annotation(
+                    x=float(x_ref[mid_i]), y=float(y_ref[mid_i]),
+                    ax=w_ax, ay=w_ay, axref="x", ayref="y",
+                    text=f"<b>ロス{rank}位 (+{seg['time_loss_sec']}s)</b>",
+                    showarrow=True, arrowhead=2, arrowsize=0.9, arrowwidth=1.5,
+                    arrowcolor=border_col,
+                    font=dict(color=font_col, size=11),
+                    bgcolor=bg_col,
+                    bordercolor=border_col, borderwidth=1, borderpad=3,
+                )
 
     # 8) コーナーラベル（速い: 緑 #38d39f / 遅い: 赤 #ff5c5c / 同等: 白グレー #d0d7de）
     if corner_defs:
@@ -926,6 +940,23 @@ def plot_pseudo_circuit_map(
         aspect = (span_y / span_x) * max(0.5, float(y_scale_ratio))
         fig_height = int(np.clip(aspect * 1200, 480, 680))
 
+    # 10) マップ枠外の左側余白に基準(Ref)・比較(Tgt)の識別ラベルを常時固定表示
+    if ref_label or tgt_label:
+        fig.add_annotation(
+            xref="paper", yref="paper",
+            x=-0.015, y=0.96,
+            xanchor="right", yanchor="top",
+            align="left",
+            text=(
+                f"<span style='color:#38d39f;'><b>■ 基準 (Ref)</b></span><br>{ref_label}"
+                f"<br><br><span style='color:#ffd54f;'><b>┄ 比較 (Tgt)</b></span><br>{tgt_label}"
+            ),
+            showarrow=False,
+            font=dict(color="#e6edf3", size=11),
+            bgcolor="rgba(17, 19, 24, 0.94)",
+            bordercolor="#444b5a", borderwidth=1, borderpad=6,
+        )
+
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#111318",
@@ -942,7 +973,7 @@ def plot_pseudo_circuit_map(
             constrain="domain",
             domain=[0.06, 1.0],
         ),
-        margin=dict(l=0, r=0, t=0, b=36),
+        margin=dict(l=185, r=10, t=5, b=36),
         height=fig_height,
         autosize=True,
         updatemenus=[dict(
@@ -1593,7 +1624,6 @@ dt_arr = df_tgt["elapsed_time"].values - df_ref["elapsed_time"].values
 segments = extract_coaching_features(
     grid_dist, v_ref_arr, v_tgt_arr, dt_arr, corner_defs=active_corners
 )
-worst_seg = segments[0] if segments else None
 
 # --- コーナージャンプによる拡大範囲の計算 ---
 focus_range = None
@@ -1609,18 +1639,28 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
         pad = max(zx_max - zx_min, zy_max - zy_min, 60.0) * 0.35
         focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
 
-# --- 擬似サーキット＋GPSデータ重ね合わせマップ（余白詰め・中央配置）---
+# マップ左余白用の識別ラベル（ラップ名＋タイム）を作成
+ref_row = lap_summary.loc[lap_summary["lap_id"] == ref_id]
+tgt_row = lap_summary.loc[lap_summary["lap_id"] == tgt_id]
+ref_time_str = ref_row["タイム"].iloc[0] if not ref_row.empty else "--:--.---"
+tgt_time_str = tgt_row["タイム"].iloc[0] if not tgt_row.empty else "--:--.---"
+ref_label_html = f"{ref_sess}<br>Lap {lap_ref_num} (<b>{ref_time_str}</b>)"
+tgt_label_html = f"{tgt_sess}<br>Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)"
+
+# --- 擬似サーキット＋GPSデータ重ね合わせマップ（左余白に基準・比較ラベル常時表示＆ロス1〜3位表示）---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
 fig_map = plot_pseudo_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
     grid_dist, current_idx, active_corners, curb_defs=active_curbs,
     show_tgt_line=True, show_curbs=show_curbs,
     track_width=track_width_m, curv_thresh=curv_thresh,
-    worst_seg=worst_seg,
+    worst_segs=segments,
     curb_color_1=curb_color_1, curb_color_2=curb_color_2,
     auto_scale_to_gps=auto_scale_to_gps,
     y_scale_ratio=y_scale_ratio,
     focus_range=focus_range,
+    ref_label=ref_label_html,
+    tgt_label=tgt_label_html,
 )
 st.plotly_chart(fig_map, use_container_width=True)
 
@@ -1737,8 +1777,21 @@ with tab2:
             st.dataframe(pd.DataFrame(straight_ref), hide_index=True, use_container_width=True)
 
         if segments:
-            top = segments[0]
-            st.warning(f"いちばんタイムを縮められそうな場所：**{top['corner']}（{top['start_m']}m 〜 {top['end_m']}m / +{top['time_loss_sec']} 秒ロス）**")
+            st.subheader("タイムロスが大きい区間 ベスト3")
+            top_cols = st.columns(len(segments[:3]))
+            for col, seg in zip(top_cols, segments[:3]):
+                rank = seg["rank"]
+                _, border_col, font_col, bg_col = LOSS_RANK_STYLES.get(rank, LOSS_RANK_STYLES[1])
+                col.markdown(
+                    f"""
+                    <div style="background-color:{bg_col}; border:1px solid {border_col}; border-radius:8px; padding:8px 12px;">
+                      <div style="font-size:11px; color:{border_col}; font-weight:bold;">ロス{rank}位</div>
+                      <div style="font-size:15px; color:{font_col}; font-weight:bold;">{seg['corner']}</div>
+                      <div style="font-size:12px; color:#e6edf3;">{seg['start_m']}m 〜 {seg['end_m']}m / <b>+{seg['time_loss_sec']} 秒</b></div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
             st.dataframe(pd.DataFrame(segments), hide_index=True, use_container_width=True)
 
         if st.button("Gemini AIアドバイスを生成（全体）", key="gen_ai_all", type="primary"):

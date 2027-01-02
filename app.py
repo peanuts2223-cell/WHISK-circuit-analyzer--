@@ -197,19 +197,18 @@ st.markdown(
 )
 
 # ==============================================================================
-# ロゴ読み込みヘルパー（新PNGロゴ最優先 ＋ サイドバーアップロード対応）
+# ロゴ読み込みヘルパー（添付ダークロゴ最優先 ＋ サイドバーアップロード対応）
 # ==============================================================================
 FORK_LOGO_CANDIDATES = [
     "whisk_logo_dark.jpg", "whisk_logo_dark.jpeg", "whisk_logo.jpg", "whisk_logo.jpeg",
+    "assets/whisk_logo_dark.jpg", "assets/whisk_logo.jpg",
     "whisk_logo.png", "assets/whisk_logo.png",
-    "whisk_logo_fork.png", "whisk_logo_fork.jpg", "whisk_logo_fork.jpeg",
-    "assets/whisk_logo_fork.png", "assets/whisk_logo_fork.jpg",
 ]
 
 LOGO_CANDIDATES = [
     "whisk_logo_dark.jpg", "whisk_logo_dark.jpeg", "whisk_logo.jpg", "whisk_logo.jpeg",
+    "assets/whisk_logo_dark.jpg", "assets/whisk_logo.jpg",
     "whisk_logo.png", "assets/whisk_logo.png",
-    "whisk_logo_3.jpg", "assets/whisk_logo_3.jpg", "assets/whisk_logo.jpg",
 ]
 
 def _read_first_existing(candidates: list[str]) -> tuple[bytes | None, str]:
@@ -391,6 +390,17 @@ def render_speed_hud_card(title: str, value_str: str, dv: float | None = None, s
           <div style="font-size:11px; color:#aaaaaa; margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{title}{sub_html}</div>
           <div style="font-size:clamp(14px, 2.4vw, 18px); font-weight:bold; color:{color}; line-height:1.2; white-space:nowrap;">{value_str}</div>
           <div style="margin-top:2px;">{delta_html}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+def render_g_hud_card(title: str, value_str: str, accent_color: str = "#e6edf3"):
+    st.markdown(
+        f"""
+        <div style="background-color:#1a1d24; border:1.5px solid #58a6ff; border-radius:8px; padding:8px 10px; box-shadow: 0 0 0 1px rgba(88,166,255,0.18);">
+          <div style="font-size:11px; color:#9ecbff; font-weight:600; margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{title}</div>
+          <div style="font-size:clamp(14px, 2.2vw, 18px); font-weight:bold; color:{accent_color}; line-height:1.25; white-space:nowrap; margin-top:4px;">{value_str}</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -675,7 +685,7 @@ def prepare_comparison_data(
 
     return df_ref_ds, df_tgt_ds, grid_dist, v_ref_arr, v_tgt_arr, x_ref, y_ref, x_tgt, y_tgt, accel_state_ref
 
-def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
+def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs, lon_g=None, lat_g=None):
     for name, d_start, d_end in corner_defs:
         if d_start <= curr_d <= d_end:
             mask = (dist >= d_start) & (dist <= d_end)
@@ -685,8 +695,12 @@ def get_current_corner_info(curr_d, dist, speed_ref, speed_tgt, corner_defs):
             min_ref = float(np.min(seg_ref)) if len(seg_ref) > 0 else np.nan
             min_tgt = float(np.min(seg_tgt)) if len(seg_tgt) > 0 else np.nan
             exit_spd = float(seg_ref[-1]) if len(seg_ref) > 0 else np.nan
-            return name, entry_spd, min_ref, min_tgt, exit_spd
-    return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan
+            max_lon_g = float(np.nanmax(np.abs(lon_g[mask]))) if (lon_g is not None and np.any(mask)) else np.nan
+            max_lat_g = float(np.nanmax(np.abs(lat_g[mask]))) if (lat_g is not None and np.any(mask)) else np.nan
+            return name, entry_spd, min_ref, min_tgt, exit_spd, max_lon_g, max_lat_g
+    max_lon_g = float(np.nanmax(np.abs(lon_g))) if lon_g is not None else np.nan
+    max_lat_g = float(np.nanmax(np.abs(lat_g))) if lat_g is not None else np.nan
+    return "ストレート / 区間外", np.nan, np.nan, np.nan, np.nan, max_lon_g, max_lat_g
 
 # ==============================================================================
 # 3. グラフ描画コンポーネント（Canvas版 60fps サーキットマップ＋コース幅表示）
@@ -705,7 +719,7 @@ def render_canvas_circuit_map(
     track_width=12.0, curv_thresh=0.008, worst_segs=None,
     curb_color_1="#e53935", curb_color_2="#f5f5f5",
     auto_scale_to_gps=True, y_scale_ratio=1.0, focus_range=None,
-    focus_dist_range=None, compact_layout=False,
+    focus_dist_range=None, compact_layout=False, lon_g_ref=None,
 ):
     n = len(x_ref)
     if focus_dist_range is not None:
@@ -826,6 +840,12 @@ def render_canvas_circuit_map(
                 })
 
     t_arr = elapsed_time_ref if elapsed_time_ref is not None else np.linspace(0, 120, n)
+    if lon_g_ref is not None and len(lon_g_ref) == n:
+        g_arr = [round(float(v), 3) if np.isfinite(v) else 0.0 for v in lon_g_ref]
+    else:
+        dt_safe = np.maximum(np.gradient(t_arr), 1e-3)
+        g_arr = [round(float(v), 3) for v in (np.gradient(np.asarray(speed_ref, dtype=float) / 3.6) / dt_safe / 9.80665)]
+
     payload = {
         "xr": [round(float(v), 1) for v in x_ref],
         "yr": [round(float(v), 1) for v in y_ref],
@@ -837,6 +857,7 @@ def render_canvas_circuit_map(
         "yt": [round(float(v), 1) for v in y_tgt],
         "vr": [round(float(v), 1) for v in speed_ref],
         "vt": [round(float(v), 1) for v in speed_tgt],
+        "g": g_arr,
         "t": [round(float(v), 3) for v in t_arr],
         "sf": [[round(float(lx[0]), 1), round(float(ly[0]), 1)], [round(float(rx[0]), 1), round(float(ry[0]), 1)]],
         "bounds": bounds,
@@ -1029,6 +1050,16 @@ def render_canvas_circuit_map(
         let speedMul = 1.0;
         let lastTs = null;
 
+        function accelMarkerStyle(gVal) {{
+          if (gVal > 0.08) {{
+            return {{ fill: '#22c55e', stroke: '#ffffff', text: '#4ade80' }}; // 加速: 緑
+          }}
+          if (gVal < -0.08) {{
+            return {{ fill: '#ef4444', stroke: '#ffffff', text: '#f87171' }}; // 減速: 赤
+          }}
+          return {{ fill: '#ffffff', stroke: '#111318', text: '#ffffff' }}; // 一定速: 白
+        }}
+
         function drawFrame(tVal) {{
           let i = D.startIdx;
           while (i < D.endIdx && D.t[i + 1] < tVal) i++;
@@ -1039,38 +1070,37 @@ def render_canvas_circuit_map(
           const x = D.xr[i] + (D.xr[i2] - D.xr[i]) * f;
           const y = D.yr[i] + (D.yr[i2] - D.yr[i]) * f;
           const vr = D.vr[i] + (D.vr[i2] - D.vr[i]) * f;
-          const vt = D.vt[i] + (D.vt[i2] - D.vt[i]) * f;
-          const dv = vt - vr;
-          const col = dv > 0.2 ? '#38d39f' : (dv < -0.2 ? '#ff5c5c' : '#d0d7de');
+          const gVal = D.g[i] + (D.g[i2] - D.g[i]) * f;
+          const mStyle = accelMarkerStyle(gVal);
 
           ctx.clearRect(0, 0, W, H);
           ctx.drawImage(off, 0, 0, W, H);
 
           const [sx, sy] = toScreen(x, y);
           ctx.beginPath();
-          ctx.arc(sx, sy, 7, 0, Math.PI * 2);
-          ctx.fillStyle = '#38d39f';
+          ctx.arc(sx, sy, 7.5, 0, Math.PI * 2);
+          ctx.fillStyle = mStyle.fill;
           ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = mStyle.stroke;
           ctx.stroke();
 
           const label = Math.round(vr) + ' km/h';
           ctx.font = 'bold 12px sans-serif';
           const lw = ctx.measureText(label).width + 10;
-          ctx.fillStyle = 'rgba(17,19,24,0.9)';
+          ctx.fillStyle = 'rgba(17,19,24,0.92)';
           ctx.fillRect(sx - lw / 2, sy - 28, lw, 18);
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = mStyle.text;
+          ctx.lineWidth = 1.2;
           ctx.strokeRect(sx - lw / 2, sy - 28, lw, 18);
-          ctx.fillStyle = col;
+          ctx.fillStyle = mStyle.text;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(label, sx, sy - 19);
 
           slider.value = i;
           spdBadge.textContent = Math.round(vr) + ' km/h';
-          spdBadge.style.color = col;
+          spdBadge.style.color = mStyle.text;
         }}
 
         function tick(ts) {{
@@ -1294,14 +1324,25 @@ def extract_straight_acceleration_comparison(
         if ref_entry is None and tgt_entry is None:
             continue
 
+        entry_diff = (
+            f"{tgt_entry - ref_entry:+.1f}"
+            if (ref_entry is not None and tgt_entry is not None)
+            else "-"
+        )
+        max_diff = (
+            f"{tgt_max - ref_max:+.1f}"
+            if (ref_max is not None and tgt_max is not None)
+            else "-"
+        )
+
         rows.append({
             "区間": label,
             "リファレンス進入 (km/h)": round(ref_entry, 1) if ref_entry is not None else "-",
             "フォーカス進入 (km/h)": round(tgt_entry, 1) if tgt_entry is not None else "-",
-            "進入差 (km/h)": f"{tgt_entry - ref_entry:+.1f}" if (ref_entry is not None and tgt_entry is not None) else "-",
+            "進入差 (km/h)": entry_diff,
             "リファレンス最高速 (km/h)": round(ref_max, 1) if ref_max is not None else "-",
             "フォーカス最高速 (km/h)": round(tgt_max, 1) if tgt_max is not None else "-",
-            "最高速差 (km/h)": f"{tgt_max - ref_max:+.1f}" if (ref_max is not None and tgt_max is not None) else "-",
+            "最高速差 (km/h)": max_diff,
         })
     return rows
 
@@ -1959,6 +2000,7 @@ st.markdown(
     <div class="map-lap-legend">
       <div><span style="color:#38d39f;"><b>■ リファレンス</b></span> {ref_sess} Lap {lap_ref_num} (<b>{ref_time_str}</b>)</div>
       <div><span style="color:#ffd54f;"><b>┄ ターゲット</b></span> {tgt_sess} Lap {lap_tgt_num} (<b>{tgt_time_str}</b>)</div>
+      <div><span style="color:#4ade80;">● 加速</span> <span style="color:#f87171;">● 減速</span> <span style="color:#ffffff;">● 一定速</span></div>
       <div style="color:#9aa4b2;">コース幅: <b>{track_width_m:.1f} m</b></div>
     </div>
     """,
@@ -1967,6 +2009,7 @@ st.markdown(
 
 # --- 擬似サーキット＋GPSデータ重ね合わせマップ（Canvas版 60fps 滑らか再生） ---
 elapsed_ref = df_ref["elapsed_time"].values if "elapsed_time" in df_ref.columns else None
+lon_g_ref = df_ref["longitudinal_acc"].values if "longitudinal_acc" in df_ref.columns else None
 render_canvas_circuit_map(
     x_ref, y_ref, x_tgt, y_tgt, v_ref_arr, v_tgt_arr, elapsed_ref,
     grid_dist, current_idx, active_corners, curb_defs=active_curbs,
@@ -1979,6 +2022,7 @@ render_canvas_circuit_map(
     focus_range=focus_range,
     focus_dist_range=focus_dist_range,
     compact_layout=is_compact,
+    lon_g_ref=lon_g_ref,
 )
 
 # --- マップ直下のコーナーへワンタップ移動＆拡大ボタン（2行見出し＋縦長ボタン） ---
@@ -2016,15 +2060,14 @@ if active_corners:
             st.rerun()
     st.markdown("</div>", unsafe_allow_html=True)
 
-# --- 同期HUD ---
-c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(
-    curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners
+# --- 同期HUD（現在速度パネルを削除し、ボトム速度＋最大前後G／最大横Gを枠強調） ---
+lat_g_ref = df_ref["lateral_acc"].values if "lateral_acc" in df_ref.columns else None
+c_name, c_entry, c_min_ref, c_min_tgt, c_exit, max_lon_g, max_lat_g = get_current_corner_info(
+    curr_d, grid_dist, v_ref_arr, v_tgt_arr, active_corners, lon_g=lon_g_ref, lat_g=lat_g_ref
 )
 dv_min = float(c_min_tgt - c_min_ref) if (pd.notna(c_min_ref) and pd.notna(c_min_tgt)) else None
-state_label = "加速中" if accel_state_ref[current_idx] == 1 else ("減速中" if accel_state_ref[current_idx] == -1 else "一定")
-dv_now = float(v_tgt_arr[current_idx] - v_ref_arr[current_idx])
 
-hud_c1, hud_c2, hud_c3, hud_c4, hud_c5 = st.columns([1.8, 1.3, 1.3, 0.8, 0.8])
+hud_c1, hud_c2, hud_c3, hud_c4 = st.columns([2.0, 1.6, 1.2, 1.2])
 with hud_c1:
     st.markdown(
         f"""
@@ -2039,9 +2082,9 @@ with hud_c1:
 with hud_c2:
     render_speed_hud_card("ボトム速度 (リファレンス)", f"{c_min_ref:.0f} km/h" if pd.notna(c_min_ref) else "-", dv=dv_min)
 with hud_c3:
-    render_speed_hud_card("現在速度", f"{v_ref_arr[current_idx]:.1f} km/h", dv=dv_now, sub_label=f"({state_label})")
-hud_c4.metric("前後G", f"{df_ref['longitudinal_acc'].iloc[current_idx]:+.2f} G" if "longitudinal_acc" in df_ref.columns else "-")
-hud_c5.metric("横G", f"{df_ref['lateral_acc'].iloc[current_idx]:+.2f} G" if "lateral_acc" in df_ref.columns else "-")
+    render_g_hud_card("最大前後G", f"{max_lon_g:.2f} G" if pd.notna(max_lon_g) else "-", accent_color="#f0f6fc")
+with hud_c4:
+    render_g_hud_card("最大横G", f"{max_lat_g:.2f} G" if pd.notna(max_lat_g) else "-", accent_color="#80cbc4")
 
 tab1, tab2 = st.tabs(["📊 グラフ（多チャンネル同期）", "🤖 AIアドバイス＆ロス区間"])
 
@@ -2120,12 +2163,10 @@ with tab2:
     active_mode = st.session_state.ai_target_mode
 
     if active_mode == "全体・ロス上位3":
-        # 改善①：メインストレート／西ストレートの進入速度・最高速度比較表
         if straight_comp:
             st.subheader("ストレート区間 速度比較（フォーカス vs リファレンス）")
             st.dataframe(pd.DataFrame(straight_comp), hide_index=True, use_container_width=True)
 
-        # 改善②：コーナー別タイム差が大きい上位3区間（重複なし）
         if corner_top3:
             st.subheader("コーナー別 タイム差が大きい区間 ベスト3（フォーカス vs リファレンス）")
             top_cols = st.columns(len(corner_top3))
@@ -2144,7 +2185,6 @@ with tab2:
                     unsafe_allow_html=True,
                 )
 
-        # 改善③：全コーナー比較一覧（フォーカス − リファレンス / ±表示）
         if not corner_all_df.empty:
             st.subheader("全コーナー 比較一覧（フォーカス − リファレンス / ±表示）")
             st.dataframe(corner_all_df, hide_index=True, use_container_width=True)

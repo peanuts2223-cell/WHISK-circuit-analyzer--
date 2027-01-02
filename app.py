@@ -105,6 +105,7 @@ st.markdown(
 # ※curbs: (区間名, 開始m, 終了m, サイド "left"/"right"（進行方向基準）, 色1, 色2)
 #   - 1コーナーと2コーナーの間のアウト側（left）縁石を連続接続
 #   - シケイン1つ目（右）のイン側（right）縁石を補完・長さ調整
+#   - スプーン入口〜出口の間のアウト側（right）縁石を連続接続
 #   - ダンロップをNIPPOコーナーへ変更
 #   - デグナー1つ目の距離位置を整合
 # ==============================================================================
@@ -135,7 +136,7 @@ TRACK_PRESETS = {
             ("ホームストレート", 0, 500),
             ("西ストレート", 4180, 4750),
         ],
-        # 鈴鹿サーキット イン側・アウト側 縁石定義（1〜2コーナー間アウト＆シケイン1イン修正版）
+        # 鈴鹿サーキット イン側・アウト側 縁石定義
         "curbs": [
             # 1コーナー〜2コーナー（右複合：アウト側も途切れず連続描画）
             ("1コーナー 進入アウト", 485, 580, "left", "#e53935", "#f5f5f5"),
@@ -169,12 +170,11 @@ TRACK_PRESETS = {
             # 200R（右）
             ("200R イン", 3180, 3420, "right", "#e53935", "#f5f5f5"),
             ("200R 出口アウト", 3380, 3480, "left", "#e53935", "#f5f5f5"),
-            # スプーン（左複合）
-            ("スプーン入口 進入アウト", 3550, 3620, "right", "#e53935", "#f5f5f5"),
-            ("スプーン入口 イン", 3610, 3800, "left", "#e53935", "#f5f5f5"),
-            ("スプーン中間 アウト", 3780, 3870, "right", "#e53935", "#f5f5f5"),
-            ("スプーン出口 イン", 3885, 4050, "left", "#e53935", "#f5f5f5"),
-            ("スプーン出口 アウト", 4010, 4220, "right", "#e53935", "#f5f5f5"),
+            # スプーン（左複合：入口〜出口の間のアウト側縁石を連続接続）
+            ("スプーン入口・中間 アウト", 3530, 3860, "right", "#e53935", "#f5f5f5"),
+            ("スプーン入口 イン", 3600, 3790, "left", "#e53935", "#f5f5f5"),
+            ("スプーン出口 イン", 3890, 4040, "left", "#e53935", "#f5f5f5"),
+            ("スプーン出口 アウト", 3860, 4240, "right", "#e53935", "#f5f5f5"),
             # 130R（左）
             ("130R イン", 4810, 4970, "left", "#e53935", "#f5f5f5"),
             ("130R 出口アウト", 4940, 5110, "right", "#e53935", "#f5f5f5"),
@@ -591,7 +591,7 @@ def plot_pseudo_circuit_map(
     current_idx=0, corner_defs=None, curb_defs=None, show_tgt_line=True, show_curbs=True,
     track_width=12.0, curv_thresh=0.008, worst_seg=None,
     curb_color_1="#e53935", curb_color_2="#f5f5f5",
-    auto_scale_to_gps=True, focus_range=None,
+    auto_scale_to_gps=True, y_scale_ratio=1.0, focus_range=None,
 ):
     fig = go.Figure()
 
@@ -609,7 +609,8 @@ def plot_pseudo_circuit_map(
 
     hw = track_width / 2.0
     if auto_scale_to_gps:
-        curb_hug_shift = np.clip(curvature / max(curv_thresh, 1e-4), -1.0, 1.0) * (hw * 0.65)
+        # ヘアピン・スプーンで実ラインが内側/外側にズレすぎないようシフト係数を抑制
+        curb_hug_shift = np.clip(curvature / max(curv_thresh, 1e-4), -1.0, 1.0) * (hw * 0.25)
         cx_road = cx - nx * curb_hug_shift
         cy_road = cy - ny * curb_hug_shift
     else:
@@ -907,7 +908,7 @@ def plot_pseudo_circuit_map(
         y_range = [y_min - y_pad, y_max + y_pad]
         span_x = max(x_range[1] - x_range[0], 1.0)
         span_y = max(y_range[1] - y_range[0], 1.0)
-        aspect = span_y / span_x
+        aspect = (span_y / span_x) * max(0.5, float(y_scale_ratio))
         fig_height = int(np.clip(aspect * 1200, 480, 680))
 
     fig.update_layout(
@@ -917,7 +918,7 @@ def plot_pseudo_circuit_map(
         xaxis=dict(
             range=x_range,
             showgrid=False, zeroline=False, showticklabels=False,
-            scaleanchor="y", scaleratio=1, constrain="domain",
+            scaleanchor="y", scaleratio=float(y_scale_ratio), constrain="domain",
             domain=[0.0, 1.0],
         ),
         yaxis=dict(
@@ -1457,6 +1458,7 @@ tgt_dist_offset = st.sidebar.slider("比較ラップの距離ズレ補正 (m)", 
 st.sidebar.header("4. 擬似サーキット設定")
 show_curbs = st.sidebar.checkbox("縁石を表示（イン・アウト両側）", value=True)
 auto_scale_to_gps = st.sidebar.checkbox("GPSデータに合わせて縮尺＆縁石位置を自動調整", value=True)
+y_scale_ratio = st.sidebar.slider("縦横スケール比率（上下縮尺調整）", 0.70, 1.30, 1.00, step=0.02)
 default_tw = float(track_info.get("default_track_width", 12.0))
 track_width_m = st.sidebar.slider("コース幅 (m)", 8.0, 25.0, default_tw, step=0.5)
 curv_thresh = st.sidebar.slider("縁石の曲率しきい値（未定義コース用）", 0.002, 0.020, 0.008, step=0.001, format="%.3f")
@@ -1602,6 +1604,7 @@ fig_map = plot_pseudo_circuit_map(
     worst_seg=worst_seg,
     curb_color_1=curb_color_1, curb_color_2=curb_color_2,
     auto_scale_to_gps=auto_scale_to_gps,
+    y_scale_ratio=y_scale_ratio,
     focus_range=focus_range,
 )
 st.plotly_chart(fig_map, use_container_width=True)

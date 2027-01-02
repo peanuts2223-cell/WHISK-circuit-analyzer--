@@ -46,6 +46,26 @@ st.markdown(
         margin: 0 !important;
         padding: 0 !important;
     }
+    /* コーナージャンプ用ボタンはタップしやすいよう縦長＆大きめに調整 */
+    .corner-jump-section div[data-testid="stButton"] button {
+        font-size: 0.72rem;
+        min-height: 2.35rem;
+        height: auto;
+        padding: 0.35rem 0.3rem;
+        line-height: 1.2;
+        white-space: normal;
+    }
+    .corner-jump-section div[data-testid="stButton"] button p {
+        font-size: 0.72rem !important;
+        line-height: 1.2 !important;
+    }
+    .corner-jump-title {
+        font-size: 0.78rem;
+        color: #9aa4b2;
+        line-height: 1.45;
+        padding: 6px 0 4px 2px;
+        margin: 0;
+    }
     /* ラップ一覧テーブルの行間・要素間ギャップを圧縮 */
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock"],
     div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"],
@@ -873,11 +893,12 @@ def plot_pseudo_circuit_map(
     else:
         base_span = max(float(np.nanmax(road_x) - np.nanmin(road_x)), float(np.nanmax(road_y) - np.nanmin(road_y)), 200.0)
 
-    min_track_clearance = hw + curb_w + max(base_span * 0.045, 16.0)
-    min_label_dist = max(base_span * 0.09, 45.0)
-    base_dist = max(base_span * 0.08, 36.0)
-    max_dist = max(base_span * 0.28, 180.0)
-    step_dist = max(base_span * 0.025, 14.0)
+    # 縁石・コース幅から十分離してテキストボックスを配置
+    min_track_clearance = hw + curb_w + max(base_span * 0.085, 24.0)
+    min_label_dist = max(base_span * 0.11, 52.0)
+    base_dist = max(base_span * 0.12, 46.0)
+    max_dist = max(base_span * 0.34, 220.0)
+    step_dist = max(base_span * 0.03, 16.0)
 
     placed_label_pts = []
     callout_xs, callout_ys = [], []
@@ -1055,12 +1076,12 @@ def plot_pseudo_circuit_map(
         aspect = (span_y / span_x) * max(0.5, float(y_scale_ratio))
         fig_height = int(np.clip(aspect * 1200, 480, 680))
 
-    # 10) リファレンス・ターゲットの識別ラベルをマップ内側の左上に常時表示
+    # 10) リファレンス・ターゲットの識別ラベルを左下（再生ボタン直上）に配置し、拡大時の重なりを回避
     if ref_label or tgt_label:
         fig.add_annotation(
             xref="paper", yref="paper",
-            x=0.01, y=0.98,
-            xanchor="left", yanchor="top",
+            x=0.01, y=0.09,
+            xanchor="left", yanchor="bottom",
             align="left",
             text=(
                 f"<span style='color:#38d39f;'><b>■ リファレンス</b></span><br>{ref_label}"
@@ -1917,12 +1938,16 @@ fig_map = plot_pseudo_circuit_map(
 )
 st.plotly_chart(fig_map, use_container_width=True)
 
-# --- マップ直下のコーナーへワンタップ移動＆拡大ボタン ---
+# --- マップ直下のコーナーへワンタップ移動＆拡大ボタン（2行見出し＋縦長ボタン） ---
 if active_corners:
+    st.markdown("<div class='corner-jump-section'>", unsafe_allow_html=True)
     j_head_col1, j_head_col2 = st.columns([4.0, 1.0])
-    j_head_col1.caption("コーナーへワンタップ移動＆拡大（ボトム地点）")
+    j_head_col1.markdown(
+        "<div class='corner-jump-title'>コーナーへワンタップ移動＆拡大<br>（ボトム地点）</div>",
+        unsafe_allow_html=True,
+    )
     if zoom_idx is not None:
-        if j_head_col2.button("全体表示に戻す", key="reset_zoom_btn", use_container_width=True):
+        if j_head_col2.button("全体表示に\n戻す", key="reset_zoom_btn", use_container_width=True):
             st.session_state.zoom_corner_idx = None
             st.rerun()
 
@@ -1945,6 +1970,7 @@ if active_corners:
             st.session_state.zoom_corner_idx = i
             st.query_params["d"] = str(jump_d)
             st.rerun()
+    st.markdown("</div>", unsafe_allow_html=True)
 
 # --- 同期HUD ---
 c_name, c_entry, c_min_ref, c_min_tgt, c_exit = get_current_corner_info(

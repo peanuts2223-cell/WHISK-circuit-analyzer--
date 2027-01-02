@@ -20,7 +20,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化＋固定ヘッダー＋モバイル最適化
+# 画面幅いっぱいを使うための余白調整CSS＋ボタン・HUD・ラップ一覧テーブル超コンパクト化＋モバイル最適化
 st.markdown(
     """
     <style>
@@ -139,67 +139,6 @@ st.markdown(
     div[data-testid="stMetricDelta"] {
         font-size: clamp(0.66rem, 1.4vw, 0.76rem);
     }
-    /* 常時表示される固定ブランド＆サーキット名ヘッダー */
-    .whisk-sticky-header {
-        position: sticky;
-        top: 0;
-        z-index: 999;
-        background-color: #0b111a;
-        border: 1px solid #30363d;
-        border-radius: 8px;
-        padding: 8px 14px;
-        margin-bottom: 8px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-    }
-    .whisk-header-left {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        min-width: 0;
-    }
-    .whisk-header-logo-img {
-        height: clamp(28px, 5vw, 40px);
-        width: auto;
-        object-fit: contain;
-        border-radius: 4px;
-        display: block;
-    }
-    .whisk-header-logo-text {
-        display: flex;
-        flex-direction: column;
-        line-height: 1.05;
-        padding-right: 12px;
-        border-right: 1px solid #30363d;
-    }
-    .whisk-header-logo-main {
-        font-size: clamp(0.95rem, 2.4vw, 1.15rem);
-        font-weight: 900;
-        font-style: italic;
-        letter-spacing: 1.5px;
-        color: #ffffff;
-    }
-    .whisk-header-logo-sub {
-        font-size: 0.55rem;
-        font-weight: 600;
-        letter-spacing: 3px;
-        color: #d0d7de;
-    }
-    .whisk-track-name {
-        font-size: clamp(0.82rem, 2.1vw, 1.05rem);
-        font-weight: 700;
-        color: #e6edf3;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-    .whisk-copyright {
-        font-size: 0.68rem;
-        color: #8b949e;
-        white-space: nowrap;
-    }
     /* グラフ凡例バー（実線＝リファレンス / 点線＝ターゲット） */
     .telemetry-line-legend {
         display: flex;
@@ -238,16 +177,6 @@ st.markdown(
             padding-left: 0.35rem;
             padding-right: 0.35rem;
         }
-        .whisk-sticky-header {
-            padding: 6px 10px;
-            gap: 8px;
-        }
-        .whisk-header-left {
-            gap: 8px;
-        }
-        .whisk-copyright {
-            display: none;
-        }
         .lap-table-row {
             font-size: 0.58rem;
         }
@@ -275,17 +204,6 @@ LOGO_CANDIDATES = [
 
 def get_logo_path() -> str | None:
     return next((p for p in LOGO_CANDIDATES if os.path.exists(p)), None)
-
-def build_logo_html(logo_bytes: bytes | None, mime: str = "jpeg") -> str:
-    if logo_bytes:
-        b64 = base64.b64encode(logo_bytes).decode("utf-8")
-        return f'<img src="data:image/{mime};base64,{b64}" class="whisk-header-logo-img" alt="WHISK MOTORSPORT" />'
-    return (
-        '<div class="whisk-header-logo-text">'
-        '<span class="whisk-header-logo-main">WHISK</span>'
-        '<span class="whisk-header-logo-sub">MOTORSPORT</span>'
-        '</div>'
-    )
 
 # ==============================================================================
 # コースプリセット（公式名称・全長・縁石定義）
@@ -1081,7 +999,7 @@ def plot_pseudo_circuit_map(
                 bordercolor=badge_color, borderwidth=1, borderpad=2 if compact_layout else 3,
             )
 
-    # 9) 現在位置マーカー＆アニメーションフレーム（徹底軽量化＋実時間1倍速対応）
+    # 9) 現在位置マーカー＆アニメーションフレーム（コマ数増量＋速度表示復活＋実時間1倍速対応）
     if focus_dist_range is not None:
         f_mask = (dist >= focus_dist_range[0]) & (dist <= focus_dist_range[1])
         valid_pool = np.where(f_mask)[0]
@@ -1090,7 +1008,7 @@ def plot_pseudo_circuit_map(
     else:
         valid_pool = np.arange(len(x_ref))
 
-    max_frames = 50 if focus_dist_range is not None else 75
+    max_frames = 120 if focus_dist_range is not None else 180
     n_frames = min(max_frames, len(valid_pool))
     frame_indices = valid_pool[np.linspace(0, len(valid_pool) - 1, n_frames, dtype=int)].tolist()
 
@@ -1102,24 +1020,31 @@ def plot_pseudo_circuit_map(
     else:
         total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
 
-    dur_1x_ms = max(40, int((total_seg_sec * 1000.0) / max(1, n_frames - 1)))
-    dur_2x_ms = max(25, dur_1x_ms // 2)
+    dur_1x_ms = max(25, int((total_seg_sec * 1000.0) / max(1, n_frames - 1)))
+    dur_2x_ms = max(16, dur_1x_ms // 2)
 
     init_idx = current_idx if current_idx in valid_pool else frame_indices[0]
     fig.add_trace(go.Scatter(
         x=[float(x_ref[init_idx])],
         y=[float(y_ref[init_idx])],
-        mode="markers",
+        mode="markers+text",
         marker=dict(size=13, color="#38d39f", line=dict(color="#ffffff", width=2)),
+        text=[f"{speed_ref[init_idx]:.0f} km/h"],
+        textposition="top center",
+        textfont=dict(color="#ffffff", size=12 if compact_layout else 13),
         hoverinfo="skip",
         showlegend=False,
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    # 座標のみ更新（text / markerスタイル変更を外して最速化）
+    # 座標＋速度テキストを毎フレーム更新（滑らかさ優先）
     frames = [
         go.Frame(
-            data=[{"x": [float(x_ref[i])], "y": [float(y_ref[i])]}],
+            data=[{
+                "x": [float(x_ref[i])],
+                "y": [float(y_ref[i])],
+                "text": [f"{speed_ref[i]:.0f} km/h"],
+            }],
             traces=[moving_trace_idx],
             name=str(i),
         )
@@ -1695,6 +1620,54 @@ else:
         except Exception:
             logo_bytes = None
 
+# Forkボタンの左側にWHISKロゴを常設（画面最前面に固定表示）
+if logo_bytes:
+    _b64_logo = base64.b64encode(logo_bytes).decode("utf-8")
+    _fork_logo_inner = f'<img src="data:image/{logo_mime};base64,{_b64_logo}" alt="WHISK" />'
+else:
+    _fork_logo_inner = '<span class="whisk-topbar-text">WHISK</span>'
+
+st.markdown(
+    f"""
+    <style>
+    .whisk-topbar-logo {{
+        position: fixed;
+        top: 0.7rem;
+        right: 9.2rem; /* Fork / GitHub / メニューボタンのすぐ左に配置 */
+        z-index: 1000001; /* Streamlitヘッダーより前面に表示 */
+        display: flex;
+        align-items: center;
+        height: 2.0rem;
+        pointer-events: none; /* 下のバーの操作を邪魔しない */
+    }}
+    .whisk-topbar-logo img {{
+        height: 1.5rem;
+        width: auto;
+        object-fit: contain;
+        border-radius: 3px;
+    }}
+    .whisk-topbar-text {{
+        font-size: 0.95rem;
+        font-weight: 900;
+        font-style: italic;
+        letter-spacing: 1px;
+        color: #ffffff;
+    }}
+    @media (max-width: 768px) {{
+        .whisk-topbar-logo {{
+            top: 0.65rem;
+            right: 8.8rem;
+        }}
+        .whisk-topbar-logo img {{
+            height: 1.3rem;
+        }}
+    }}
+    </style>
+    <div class="whisk-topbar-logo">{_fork_logo_inner}</div>
+    """,
+    unsafe_allow_html=True,
+)
+
 if logo_bytes:
     st.sidebar.image(logo_bytes, use_container_width=True)
 else:
@@ -1721,20 +1694,6 @@ track_info = TRACK_PRESETS[selected_track]
 car_info = st.sidebar.text_input("車両情報", value=track_info["default_car"])
 use_demo = st.sidebar.checkbox("デモデータで動かす", value=True)
 view_profile = st.sidebar.selectbox("表示サイズ調整", ["自動（推奨）", "iPhone/スマホ最適化", "タブレット/PC標準"])
-
-# --- メイン画面最上部にロゴ＋サーキット名＋著作権表記を常時固定表示 ---
-st.markdown(
-    f"""
-    <div class="whisk-sticky-header">
-      <div class="whisk-header-left">
-        {build_logo_html(logo_bytes, logo_mime)}
-        <div class="whisk-track-name">🏁 {selected_track}</div>
-      </div>
-      <div class="whisk-copyright">© 2027 WHISK MOTORSPORT</div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 
 uploaded_files = st.sidebar.file_uploader(
     "複数セッション読込可 (.csv / .rcz)",

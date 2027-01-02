@@ -122,7 +122,7 @@ st.markdown(
         min-width: 0;
     }
     .whisk-header-logo-img {
-        height: 36px;
+        height: 40px;
         width: auto;
         object-fit: contain;
         border-radius: 4px;
@@ -167,23 +167,20 @@ st.markdown(
 )
 
 # ==============================================================================
-# ロゴ読み込みヘルパー
+# ロゴ読み込みヘルパー（ローカルファイル検出 ＋ サイドバーからのアップロード対応）
 # ==============================================================================
-LOGO_CANDIDATES = ["whisk_logo.png", "whisk_logo.jpg", "whisk_logo.jpeg", "assets/whisk_logo.png"]
+LOGO_CANDIDATES = [
+    "whisk_logo.png", "whisk_logo.jpg", "whisk_logo.jpeg",
+    "assets/whisk_logo.png", "assets/whisk_logo.jpg",
+]
 
 def get_logo_path() -> str | None:
     return next((p for p in LOGO_CANDIDATES if os.path.exists(p)), None)
 
-def get_logo_base64_html(logo_path: str | None) -> str:
-    if logo_path:
-        try:
-            ext = os.path.splitext(logo_path)[1].lower().replace(".", "")
-            mime = "jpeg" if ext in ("jpg", "jpeg") else "png"
-            with open(logo_path, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("utf-8")
-            return f'<img src="data:image/{mime};base64,{b64}" class="whisk-header-logo-img" alt="WHISK MOTORSPORT" />'
-        except Exception:
-            pass
+def build_logo_html(logo_bytes: bytes | None, mime: str = "jpeg") -> str:
+    if logo_bytes:
+        b64 = base64.b64encode(logo_bytes).decode("utf-8")
+        return f'<img src="data:image/{mime};base64,{b64}" class="whisk-header-logo-img" alt="WHISK MOTORSPORT" />'
     return (
         '<div class="whisk-header-logo-text">'
         '<span class="whisk-header-logo-main">WHISK</span>'
@@ -710,7 +707,7 @@ def plot_pseudo_circuit_map(
     track_width=12.0, curv_thresh=0.008, worst_segs=None,
     curb_color_1="#e53935", curb_color_2="#f5f5f5",
     auto_scale_to_gps=True, y_scale_ratio=1.0, focus_range=None,
-    ref_label="", tgt_label="",
+    focus_dist_range=None, ref_label="", tgt_label="",
 ):
     fig = go.Figure()
 
@@ -976,21 +973,31 @@ def plot_pseudo_circuit_map(
                 bordercolor=badge_color, borderwidth=1, borderpad=3,
             )
 
-    # 9) 現在位置マーカー（アニメーション対象）
-    dv_cur = float(speed_tgt[current_idx] - speed_ref[current_idx])
+    # 9) 現在位置マーカー＆アニメーションフレーム（全体時は1周、拡大時は拡大区間内のみ再生）
+    if focus_dist_range is not None:
+        f_mask = (dist >= focus_dist_range[0]) & (dist <= focus_dist_range[1])
+        valid_pool = np.where(f_mask)[0]
+        if len(valid_pool) < 2:
+            valid_pool = np.arange(len(x_ref))
+    else:
+        valid_pool = np.arange(len(x_ref))
+
+    n_frames = min(120, len(valid_pool))
+    frame_indices = valid_pool[np.linspace(0, len(valid_pool) - 1, n_frames, dtype=int)].tolist()
+
+    init_idx = current_idx if current_idx in valid_pool else frame_indices[0]
+    dv_cur = float(speed_tgt[init_idx] - speed_ref[init_idx])
     cur_color = speed_diff_color(dv_cur, thresh=0.2)
     fig.add_trace(go.Scatter(
-        x=[float(x_ref[current_idx])], y=[float(y_ref[current_idx])],
+        x=[float(x_ref[init_idx])], y=[float(y_ref[init_idx])],
         mode="markers+text",
         marker=dict(size=13, color="#ffffff", line=dict(color=cur_color, width=2.5)),
-        text=[f"<b>{speed_ref[current_idx]:.0f} km/h</b>"],
+        text=[f"<b>{speed_ref[init_idx]:.0f} km/h</b>"],
         textposition="top center", textfont=dict(color=cur_color, size=13),
         hoverinfo="skip", showlegend=False,
     ))
     moving_trace_idx = len(fig.data) - 1
 
-    n_frames = 120
-    frame_indices = np.linspace(0, len(x_ref) - 1, min(n_frames, len(x_ref)), dtype=int).tolist()
     frames = [
         go.Frame(
             data=[go.Scatter(
@@ -1006,15 +1013,16 @@ def plot_pseudo_circuit_map(
     ]
     fig.frames = frames
 
-    if elapsed_time_ref is not None and len(elapsed_time_ref) > 1:
-        total_lap_sec = float(np.nanmax(elapsed_time_ref) - np.nanmin(elapsed_time_ref))
-        if total_lap_sec <= 0 or not np.isfinite(total_lap_sec):
-            total_lap_sec = 120.0
+    if elapsed_time_ref is not None and len(valid_pool) > 1:
+        seg_times = elapsed_time_ref[valid_pool]
+        total_seg_sec = float(np.nanmax(seg_times) - np.nanmin(seg_times))
+        if total_seg_sec <= 0 or not np.isfinite(total_seg_sec):
+            total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
     else:
-        total_lap_sec = 120.0
+        total_seg_sec = 10.0 if focus_dist_range is not None else 120.0
 
-    dur_1x_ms = max(80, int((total_lap_sec * 1000.0) / max(1, len(frame_indices))))
-    dur_2x_ms = max(40, dur_1x_ms // 2)
+    dur_1x_ms = max(40, int((total_seg_sec * 1000.0) / max(1, len(frame_indices))))
+    dur_2x_ms = max(25, dur_1x_ms // 2)
     trans_1x_ms = int(dur_1x_ms * 0.9)
     trans_2x_ms = int(dur_2x_ms * 0.9)
 
@@ -1058,6 +1066,7 @@ def plot_pseudo_circuit_map(
             bordercolor="#444b5a", borderwidth=1, borderpad=6,
         )
 
+    frame_indices_str = [str(i) for i in frame_indices]
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#111318",
@@ -1082,8 +1091,8 @@ def plot_pseudo_circuit_map(
             x=0.01, y=0.0, bgcolor="#1f3b4d", bordercolor="#38d39f",
             font=dict(color="white", size=11),
             buttons=[
-                dict(label="▶ 1x再生", method="animate", args=[None, {"frame": {"duration": dur_1x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_1x_ms, "easing": "linear"}}]),
-                dict(label="▶ 2x", method="animate", args=[None, {"frame": {"duration": dur_2x_ms, "redraw": False}, "fromcurrent": True, "transition": {"duration": trans_2x_ms, "easing": "linear"}}]),
+                dict(label="▶ 1x再生", method="animate", args=[frame_indices_str, {"frame": {"duration": dur_1x_ms, "redraw": False}, "fromcurrent": False, "transition": {"duration": trans_1x_ms, "easing": "linear"}}]),
+                dict(label="▶ 2x", method="animate", args=[frame_indices_str, {"frame": {"duration": dur_2x_ms, "redraw": False}, "fromcurrent": False, "transition": {"duration": trans_2x_ms, "easing": "linear"}}]),
                 dict(label="⏸ 停止", method="animate", args=[[None], {"frame": {"duration": 0, "redraw": False}, "mode": "immediate", "transition": {"duration": 0}}]),
             ],
         )],
@@ -1532,11 +1541,33 @@ def sync_tgt_from_sidebar():
     st.session_state.tgt_id = st.session_state.sidebar_tgt
 
 # ==============================================================================
-# サイドバー最上部に WHISK MOTORSPORT ロゴを常時表示
+# サイドバー最上部に WHISK MOTORSPORT ロゴを常時表示（アップロード切替にも対応）
 # ==============================================================================
-logo_path = get_logo_path()
-if logo_path:
-    st.sidebar.image(logo_path, use_container_width=True)
+uploaded_logo = st.sidebar.file_uploader(
+    "ロゴ画像を設定 (.png / .jpg)",
+    type=["png", "jpg", "jpeg"],
+    key="logo_uploader",
+)
+
+logo_bytes = None
+logo_mime = "jpeg"
+if uploaded_logo is not None:
+    logo_bytes = uploaded_logo.getvalue()
+    ext = os.path.splitext(uploaded_logo.name)[1].lower().replace(".", "")
+    logo_mime = "jpeg" if ext in ("jpg", "jpeg") else "png"
+else:
+    found_path = get_logo_path()
+    if found_path:
+        try:
+            with open(found_path, "rb") as f:
+                logo_bytes = f.read()
+            ext = os.path.splitext(found_path)[1].lower().replace(".", "")
+            logo_mime = "jpeg" if ext in ("jpg", "jpeg") else "png"
+        except Exception:
+            logo_bytes = None
+
+if logo_bytes:
+    st.sidebar.image(logo_bytes, use_container_width=True)
 else:
     st.sidebar.markdown(
         """
@@ -1566,7 +1597,7 @@ st.markdown(
     f"""
     <div class="whisk-sticky-header">
       <div class="whisk-header-left">
-        {get_logo_base64_html(logo_path)}
+        {build_logo_html(logo_bytes, logo_mime)}
         <div class="whisk-track-name">🏁 {selected_track}</div>
       </div>
       <div class="whisk-copyright">© 2027 WHISK MOTORSPORT</div>
@@ -1803,12 +1834,15 @@ segments = extract_coaching_features(
     grid_dist, v_ref_arr, v_tgt_arr, dt_arr, corner_defs=active_corners
 )
 
-# --- コーナージャンプによる拡大範囲の計算 ---
+# --- コーナージャンプによる拡大範囲＆再生距離範囲の計算 ---
 focus_range = None
+focus_dist_range = None
 zoom_idx = st.session_state.get("zoom_corner_idx")
 if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
     _, d_s, d_e = active_corners[zoom_idx]
-    z_mask = (grid_dist >= d_s - 40) & (grid_dist <= d_e + 40)
+    z_start_m = max(0.0, d_s - 40.0)
+    z_end_m = min(float(grid_dist[-1]), d_e + 40.0)
+    z_mask = (grid_dist >= z_start_m) & (grid_dist <= z_end_m)
     if np.any(z_mask):
         zx = np.concatenate([x_ref[z_mask], x_tgt[z_mask]])
         zy = np.concatenate([y_ref[z_mask], y_tgt[z_mask]])
@@ -1816,6 +1850,7 @@ if zoom_idx is not None and 0 <= zoom_idx < len(active_corners):
         zy_min, zy_max = float(np.nanmin(zy)), float(np.nanmax(zy))
         pad = max(zx_max - zx_min, zy_max - zy_min, 60.0) * 0.35
         focus_range = ([zx_min - pad, zx_max + pad], [zy_min - pad, zy_max + pad])
+        focus_dist_range = (z_start_m, z_end_m)
 
 # マップ識別ラベル（ラップ名＋タイム）を作成
 ref_row = lap_summary.loc[lap_summary["lap_id"] == ref_id]
@@ -1837,6 +1872,7 @@ fig_map = plot_pseudo_circuit_map(
     auto_scale_to_gps=auto_scale_to_gps,
     y_scale_ratio=y_scale_ratio,
     focus_range=focus_range,
+    focus_dist_range=focus_dist_range,
     ref_label=ref_label_html,
     tgt_label=tgt_label_html,
 )
